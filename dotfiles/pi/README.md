@@ -36,7 +36,8 @@ auto-merge unless asked. Each accepts optional trailing text as notes or focus.
 The `/hloop` command (`extensions/hunk-loop/`) addresses the notes left with `c` in a live Hunk
 session: the agent works through each note once, replies in at most 10 words (`done`,
 `rejected: …`), keeps longer discussion and questions in the Pi conversation, and never deletes
-notes. The command resolves the session and its open notes before the model runs: it takes the Hunk
+notes. It then commits the changes made for the notes on the current branch and pushes them;
+`/hloop no commit` leaves them uncommitted. The command resolves the session and its open notes before the model runs: it takes the Hunk
 session of the same Rex window, else the one reviewing the current repository, and asks when
 neither singles one out. A note is open while its thread's latest message is the user's. Hunk notes do not
 survive quitting the Hunk window ([modem-dev/hunk#113](https://github.com/modem-dev/hunk/issues/113)),

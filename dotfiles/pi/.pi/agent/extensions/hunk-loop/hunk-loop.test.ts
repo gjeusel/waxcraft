@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildPrompt, chooseSessions, findOpenThreads, type HunkNote, type HunkSession } from './index.ts';
+import {
+  buildPrompt,
+  chooseSessions,
+  findOpenThreads,
+  parseArgs,
+  type HunkNote,
+  type HunkSession,
+} from './index.ts';
 
 function session(sessionId: string, repoRoot: string, tty: string): HunkSession {
   return { sessionId, repoRoot, title: sessionId, terminal: { locations: [{ tty }] } };
@@ -96,4 +103,21 @@ test('buildPrompt lists each thread with where it is and what to reply to', () =
 Address every open note.`),
   );
   assert.ok(buildPrompt(session('s', '/repo', ''), threads, 'only a.py').endsWith('\n\nonly a.py'));
+});
+
+test('parseArgs commits by default, unless the arguments start with "no commit"', () => {
+  assert.deepEqual(parseArgs(''), { shouldCommit: true, extra: '' });
+  assert.deepEqual(parseArgs(' only a.py '), { shouldCommit: true, extra: 'only a.py' });
+  assert.deepEqual(parseArgs('no commit'), { shouldCommit: false, extra: '' });
+  assert.deepEqual(parseArgs('No-commit, only a.py'), { shouldCommit: false, extra: 'only a.py' });
+  assert.deepEqual(parseArgs('no committee'), { shouldCommit: true, extra: 'no committee' });
+});
+
+test('buildPrompt asks to commit and push only when committing', () => {
+  const threads = findOpenThreads([note('user:1', 'user', '2026-01-01T10:00:00Z')], ['a.py']);
+  const reviewed = session('s', '/repo', '');
+
+  assert.ok(buildPrompt(reviewed, threads, '').includes('commit the changes you made'));
+  assert.ok(buildPrompt(reviewed, threads, '', false).includes('Do not commit or push'));
+  assert.ok(!buildPrompt(reviewed, threads, '', false).includes('git push'));
 });

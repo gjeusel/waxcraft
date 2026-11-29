@@ -104,10 +104,19 @@ export function findOpenThreads(
   return openThreads.sort((a, b) => fileIndex(a) - fileIndex(b) || line(a) - line(b));
 }
 
+/** `/hloop` arguments: a leading `no commit` opts out of the final commit and push. */
+export function parseArgs(args: string): { shouldCommit: boolean; extra: string } {
+  const match = args.trim().match(/^no[\s-]+commit\b[\s,.:;]*/i);
+  if (!match) return { shouldCommit: true, extra: args.trim() };
+
+  return { shouldCommit: false, extra: args.trim().slice(match[0].length).trim() };
+}
+
 export function buildPrompt(
   session: HunkSession,
   threads: readonly NoteThread[],
   extra: string,
+  shouldCommit = true,
 ): string {
   const id = session.sessionId;
   const notes = threads.map((thread, index) => {
@@ -124,6 +133,13 @@ export function buildPrompt(
 
     return [heading, ...messages].join('\n');
   });
+
+  const finish = shouldCommit
+    ? `Then commit the changes you made for these notes on the current branch of \`${session.repoRoot}\`
+and push it (\`git push\`, or \`git push -u origin HEAD\` without an upstream). Stage only the files
+you changed for the notes, never unrelated work in the tree, and skip the commit when nothing
+changed. Follow the repository's commit message conventions, and never mention AI agents.`
+    : 'Do not commit or push: I review and commit the changes myself.';
 
   return `Address the review notes I left in the live Hunk session \`${id}\`, which reviews \`${session.repoRoot}\`.
 The open notes are listed below, already filtered and in review order: do not list sessions or notes
@@ -142,7 +158,8 @@ For each note, in order:
 
 Never remove or clear my notes: I decide when a thread is resolved. Make one pass over these notes,
 then stop; I rerun \`/hloop\` after adding more. Run the checks proportional to the changes you
-made, then summarize the notes as done, answered, or rejected, with the files you changed.
+made. ${finish} Finally, summarize the notes as done, answered, or rejected, with the files you
+changed${shouldCommit ? ' and the commit pushed' : ''}.
 
 ## Open notes
 
@@ -187,7 +204,8 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.registerCommand('hloop', {
-    description: 'Address my review notes in the live Hunk session, one reply per note',
+    description:
+      'Address my review notes in the live Hunk session, then commit and push (`/hloop no commit` to skip)',
     handler: async (args, ctx) => {
       const [listed, toplevel, windowTtys] = await Promise.all([
         exec('hunk', ['session', 'list', '--json']),
@@ -230,7 +248,8 @@ export default function (pi: ExtensionAPI) {
         return;
       }
 
-      const prompt = buildPrompt(session, threads, args.trim());
+      const { shouldCommit, extra } = parseArgs(args);
+      const prompt = buildPrompt(session, threads, extra, shouldCommit);
       if (ctx.isIdle()) pi.sendUserMessage(prompt);
       else pi.sendUserMessage(prompt, { deliverAs: 'followUp' });
     },
