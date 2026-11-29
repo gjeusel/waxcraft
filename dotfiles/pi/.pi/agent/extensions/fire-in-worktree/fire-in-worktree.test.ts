@@ -183,7 +183,7 @@ test('handoff.md uses only the values the tool provides, and its head is fixed',
 
   const handoff = renderTemplate(template, values);
   assert.doesNotMatch(handoff, /\{\{/);
-  assert.match(handoff, /^⎇ !mrIid  mrState  mrUrl\n◇ #issueIid  issueTitle  issueUrl\n▸ Rex rexSession › branch  ·  models\nmergeLine\n\nBrief$/m);
+  assert.match(handoff, /^⎇ \[!mrIid\]\(mrUrl\)  mrState\n◇ \[#issueIid\]\(issueUrl\)  issueTitle\n▸ Rex rexSession › branch  ·  models\nmergeLine\n\nBrief$/m);
 });
 
 test('the fork is a session of the worktree and resumes before the request', () => {

@@ -8,8 +8,8 @@ The fence below only delimits the template here. Do not copy it: write the messa
 Markdown, with no surrounding code fence, and start every line at column 0, without indentation.
 
 ```text
-⎇ !{{mrIid}}  {{mrState}}  {{mrUrl}}
-◇ #{{issueIid}}  {{issueTitle}}  {{issueUrl}}
+⎇ [!{{mrIid}}]({{mrUrl}})  {{mrState}}
+◇ [#{{issueIid}}]({{issueUrl}})  {{issueTitle}}
 ▸ Rex {{rexSession}} › {{branch}}  ·  {{models}}
 {{mergeLine}}{{setupLine}}
 
@@ -24,5 +24,7 @@ Not covered
   you passed, not the conversation: no recap of the problem, its cause, or how it was found.
 - Not covered: only what the user must do or decide themselves because the agent will not. Leave the
   section out when it would be empty.
+- Later in this session, every message about this task links its MR as `[!{{mrIid}}]({{mrUrl}})`, a
+  Markdown link the terminal renders as a clickable hyperlink, so that the user can return to it.
 
 Session of the agent: {{sessionFile}}

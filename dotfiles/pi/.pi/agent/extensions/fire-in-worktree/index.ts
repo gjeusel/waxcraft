@@ -535,8 +535,8 @@ export default function (pi: ExtensionAPI) {
           mergeStep,
           pitotStep,
           // The fixed head of the agent's final message: the same three lines, in this order, on every run.
-          mrLine: `⎇ !${opened.mr.iid}  <ready | draft: why>  ${opened.mr.web_url}`,
-          issueLine: `◇ #${opened.issue.iid}  ${opened.issue.title}  ${opened.issue.web_url}`,
+          mrLine: `⎇ [!${opened.mr.iid}](${opened.mr.web_url})  <ready | draft: why>`,
+          issueLine: `◇ [#${opened.issue.iid}](${opened.issue.web_url})  ${opened.issue.title}`,
           mergeLine: params.autoMerge
             ? '● auto-merge · merges when the pipeline on <short sha> passes'
             : '○ no auto-merge · waiting for your review',

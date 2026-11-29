@@ -10,6 +10,10 @@ conversation: decide, and record the assumption in the MR description. Do not bl
 `ask_user_question`. Stop early only when continuing would be unsafe or impossible, and explain why
 in your final message.
 
+Every message you write, not only the final one, links the MR as a Markdown link, `[!<iid>](<url>)`
+with the MR's URL below: the terminal renders it as a clickable hyperlink, for the user to return to
+the task from another one.
+
 ## Request
 
 {{request}}
