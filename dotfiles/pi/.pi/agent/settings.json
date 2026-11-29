@@ -1,5 +1,5 @@
 {
-  "lastChangelogVersion": "1.5.2",
+  "lastChangelogVersion": "1.6.1",
   "theme": "nord",
   "tuiMode": "fullscreen",
   "shellPath": "/run/current-system/sw/bin/bash",
@@ -8,7 +8,7 @@
   "defaultProvider": "claude-code",
   "defaultModel": "claude-opus-5-5",
   "defaultThinkingLevel": "high",
-  "hideThinkingBlock": true,
+  "hideThinkingBlock": false,
   "showHardwareCursor": true,
   "enabledModels": [
     "openai-codex/gpt-6.2-astra",
