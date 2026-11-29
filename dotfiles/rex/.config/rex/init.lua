@@ -254,3 +254,8 @@ rex.bind("cmd+down", "client.prompt.next")
 -- ---- Scrollback: prompt jumps, find, copy the last command, copy mode (scrollback.lua) ----
 
 require("scrollback").define(prefix)
+
+-- ---- Hints: copy a URL, path or hash on the screen with its hint (tmux-thumbs, thumbs.lua) ----
+
+require("thumbs").setup()
+rex.bind(prefix .. "t", "thumbs")
