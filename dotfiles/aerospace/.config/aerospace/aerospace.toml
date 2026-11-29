@@ -8,9 +8,22 @@ start-at-login = true
 
 after-login-command = []
 
-# The default root layout below already initializes workspaces as horizontal accordions.
-# Avoid switching through every workspace and resetting layouts at each startup.
-after-startup-command = []
+# The default root layout below initializes workspaces as accordions, but AeroSpace then applies a
+# hardcoded "smart layout" to the workspace focused at startup: tiles when it holds at most three
+# tiling windows. Hammerspoon restarts AeroSpace on every display change (aerospace-refresh.lua),
+# so force the accordion back; `--workspace --root` does it without switching workspaces.
+after-startup-command = [
+  'layout --workspace 0 --root accordion',
+  'layout --workspace 1 --root accordion',
+  'layout --workspace 2 --root accordion',
+  'layout --workspace 3 --root accordion',
+  'layout --workspace 4 --root accordion',
+  'layout --workspace 5 --root accordion',
+  'layout --workspace 6 --root accordion',
+  'layout --workspace 7 --root accordion',
+  'layout --workspace 8 --root accordion',
+  'layout --workspace 9 --root accordion',
+]
 
 # Hammerspoon pulls floating windows of the newly focused workspace back on screen.
 # Apps that manage their own frame defeat AeroSpace's hide-in-corner restore (see offscreen-rescue.lua).
