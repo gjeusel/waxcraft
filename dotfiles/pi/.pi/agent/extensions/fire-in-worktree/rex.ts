@@ -57,6 +57,23 @@ async function listWindows(session: string): Promise<{ sessionId?: string; windo
   };
 }
 
+/**
+ * The Rex session and block of this process's pane, if any. Recent Rex versions export only
+ * `REX_BLOCK`, not `REX_SESSION`: the session is then looked up from the block.
+ */
+export async function ownPane(): Promise<{ session: string; block: string } | undefined> {
+  const { REX_SESSION: session, REX_BLOCK: block } = process.env;
+  if (!block) return undefined;
+  if (session) return { session, block };
+
+  const inspected = await run('rex', ['block', 'inspect', block, '--json']);
+  if (inspected.code !== 0) return undefined;
+
+  const { session_id } = JSON.parse(inspected.stdout) as { session_id?: string };
+
+  return session_id ? { session: session_id, block } : undefined;
+}
+
 export async function rexSessionExists(): Promise<boolean> {
   const { sessions } = JSON.parse(await runOrThrow('rex', ['ls', '--json'])) as { sessions: { label: string }[] };
 

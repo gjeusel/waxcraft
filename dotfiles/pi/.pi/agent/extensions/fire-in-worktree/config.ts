@@ -10,24 +10,33 @@ export interface Reviewers {
 }
 
 /**
- * fire.json: the agent's default model (the launching session's when absent), the default model of
- * the subagents it delegates implementation to (no delegation when absent), and the reviewer models
- * by the agent's provider, `default` for the others, so that the review runs on another provider
- * than the agent.
+ * fire.json: the agent's default model (the launching session's when absent), the model of the
+ * subagents it delegates implementation to by the agent's model (no delegation for the others), and
+ * the reviewer models by the agent's provider, `default` for the others, so that the review runs on
+ * another provider than the agent.
  */
 export interface FireConfig {
   model?: string;
-  workerModel?: string;
+  workerModels: Record<string, string>;
   reviewers: Record<string, Reviewers>;
 }
 
 /** Throws on a missing file, invalid JSON, or a malformed value. */
 export function loadConfig(path: string): FireConfig {
   const parsed = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown> | null;
-  for (const key of ['model', 'workerModel'] as const) {
-    const model = parsed?.[key];
-    if (model !== undefined && (typeof model !== 'string' || !MODEL_REF.test(model))) {
-      throw new Error(`${path}: ${key} must be "provider/modelId"`);
+  const model = parsed?.model;
+  if (model !== undefined && (typeof model !== 'string' || !MODEL_REF.test(model))) {
+    throw new Error(`${path}: model must be "provider/modelId"`);
+  }
+
+  const workerModels = parsed?.workerModels ?? {};
+  if (typeof workerModels !== 'object' || workerModels === null || Array.isArray(workerModels)) {
+    throw new Error(`${path}: expected {"workerModels": {"<agent provider/modelId>": "<worker provider/modelId>"}}`);
+  }
+
+  for (const [agent, worker] of Object.entries(workerModels)) {
+    if (!MODEL_REF.test(agent) || typeof worker !== 'string' || !MODEL_REF.test(worker)) {
+      throw new Error(`${path}: workerModels.${agent} must map "provider/modelId" to "provider/modelId"`);
     }
   }
 
@@ -46,8 +55,8 @@ export function loadConfig(path: string): FireConfig {
   }
 
   return {
-    model: parsed?.model as string | undefined,
-    workerModel: parsed?.workerModel as string | undefined,
+    model: model as string | undefined,
+    workerModels: workerModels as Record<string, string>,
     reviewers: reviewers as Record<string, Reviewers>,
   };
 }

@@ -475,13 +475,15 @@ in the clone's git config), or that of `~/src/<repo>`. Any other directory under
 through pi's usual trust resolution.
 
 [`brief.md`](.pi/agent/extensions/fire-in-worktree/brief.md) is the agent's first message:
-implementation, delegated to `general-purpose` subagents when `fire.json` sets a `workerModel`, review
-by a `reviewer` subagent on another provider than the agent's, then a commit and `glab_task.py
-publish`, which pushes, sets the MR description, and marks it ready, and finally the pitot skill's review
-loop on the pushed MR (skipped with the review when you ask for none). [`fire.json`](.pi/agent/fire.json)
-holds the defaults, read at each fire: the agent's `model` (Fable), its subagents' `workerModel`
-(Opus), and the reviewer models by the agent's provider (`default` for the others), `standard`
-unless you ask for a `thorough` review, or for none (GPT Astra for a Claude agent). Naming other
+implementation, delegated to `general-purpose` subagents when `fire.json` maps the agent's model to
+a worker model in `workerModels`, review by a `reviewer` subagent on another provider than the
+agent's, then a commit and `glab_task.py publish`, which pushes, sets the MR description, and marks
+it ready, and finally the pitot skill's review loop on the pushed MR (skipped with the review when
+you ask for none). [`fire.json`](.pi/agent/fire.json) holds the defaults, read at each fire: the
+agent's `model` (Opus, implementing the change itself), the subagents' model by the agent's model in
+`workerModels` (Opus under Fable, none otherwise), and the reviewer models by the agent's provider
+(`default` for the others), `standard` unless you ask for a `thorough` review, or for none (GPT
+Astra for a Claude agent). Naming other
 models in your request overrides them, through the tool's `model`, `workerModel` (`none` for no
 delegation), and `reviewer` parameters.
 With `autoMerge` (only when you ask), the agent then runs `glab_task.py merge`.

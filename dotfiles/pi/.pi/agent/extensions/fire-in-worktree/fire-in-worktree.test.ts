@@ -98,8 +98,8 @@ test('fire.json gives the reviewers by provider, with a default', () => {
   // The tracked configuration itself.
   const config = loadConfig(fileURLToPath(new URL('../../fire.json', import.meta.url)));
 
-  assert.equal(config.model, 'claude-code/claude-fable-5-2');
-  assert.equal(config.workerModel, 'claude-code/claude-opus-5-5');
+  assert.equal(config.model, 'claude-code/claude-opus-5-5');
+  assert.deepEqual(config.workerModels, { 'claude-code/claude-fable-5-2': 'claude-code/claude-opus-5-5' });
   assert.deepEqual(reviewersFor(config, 'claude-code'), { standard: 'openai-codex/gpt-6-astra', thorough: 'openai-codex/gpt-6-astra' });
   assert.deepEqual(reviewersFor(config, 'openai-codex'), { standard: 'claude-code/claude-opus-5-5', thorough: 'claude-code/claude-fable-5-2' });
 });
@@ -110,9 +110,9 @@ test('a malformed fire.json is rejected', () => {
     writeFileSync(path, JSON.stringify({ reviewers: { default: { standard: 'sol' } } }));
 
     assert.throws(() => loadConfig(path), /reviewers\.default\.standard must be "provider\/modelId"/);
-    writeFileSync(path, JSON.stringify({ workerModel: 'opus', reviewers: {} }));
-    assert.throws(() => loadConfig(path), /workerModel must be "provider\/modelId"/);
-    assert.throws(() => reviewersFor({ reviewers: {} }, 'anthropic'), /no reviewers for provider anthropic/);
+    writeFileSync(path, JSON.stringify({ workerModels: { 'claude-code/claude-fable-5-2': 'opus' }, reviewers: {} }));
+    assert.throws(() => loadConfig(path), /workerModels\.claude-code\/claude-fable-5-2 must map/);
+    assert.throws(() => reviewersFor({ workerModels: {}, reviewers: {} }, 'anthropic'), /no reviewers for provider anthropic/);
   });
 });
 

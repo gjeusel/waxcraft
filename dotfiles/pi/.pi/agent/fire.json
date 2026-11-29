@@ -1,6 +1,8 @@
 {
-  "model": "claude-code/claude-fable-5-2",
-  "workerModel": "claude-code/claude-opus-5-5",
+  "model": "claude-code/claude-opus-5-5",
+  "workerModels": {
+    "claude-code/claude-fable-5-2": "claude-code/claude-opus-5-5"
+  },
   "reviewers": {
     "claude-code": {
       "standard": "openai-codex/gpt-6-astra",

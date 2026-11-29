@@ -43,7 +43,7 @@ import { describeMr, gitlabGet, mrStates, type Mr } from './gitlab.ts';
 import { createMergeWatch, type MergeWatch } from './merge-watch.ts';
 import { agentClones, createWorktree, ensureClone, isTrustedClone, listLinkedWorktrees, resolveRepo } from './repo.ts';
 import { agentLabels, agentState, firedStatus, pingReport, switchLabels, SWITCH_TO_PARENT, type AgentRow, type AgentState, type PingRow } from './report.ts';
-import { closeTabs, findPane, focusPane, jumpToTab, listTabs, openRexTab, paneTail, REX_SESSION, rexSessionExists, tabLabel, tabOfPane, type Pane, type Tab, type TabState } from './rex.ts';
+import { closeTabs, findPane, focusPane, jumpToTab, listTabs, openRexTab, ownPane, paneTail, REX_SESSION, rexSessionExists, tabLabel, tabOfPane, type Pane, type Tab, type TabState } from './rex.ts';
 import {
   firedEntryOfBranch,
   firedSessionsOf,
@@ -142,13 +142,13 @@ const fireSchema = Type.Object(
     }),
     model: Type.Optional(
       Type.String({
-        description: 'Model of the fired agent, as "provider/modelId", only when the user names one; default from fire.json (Fable).',
+        description: 'Model of the fired agent, as "provider/modelId", only when the user names one; default from fire.json (Opus).',
       }),
     ),
     workerModel: Type.Optional(
       Type.String({
         description:
-          'Model of the subagents the fired agent delegates implementation to, as "provider/modelId", or "none" for no delegation; only when the user says so. Default from fire.json (Opus).',
+          'Model of the subagents the fired agent delegates implementation to, as "provider/modelId", or "none" for no delegation; only when the user says so. Default from fire.json by the agent\'s model (Opus under Fable, none otherwise).',
       }),
     ),
     reviewer: Type.Optional(
@@ -431,7 +431,7 @@ export default function (pi: ExtensionAPI) {
       'fire: Call it when the user says "fire in wt" or "fire in worktree", or otherwise asks to hand a task off to a worktree agent; one call per task. Never create the clone, worktree, or Rex tab yourself for this.',
       'fire: Pass `issue` when the user names one. Otherwise write `newIssue` yourself from this conversation, without a subagent; read the glab skill\'s references/team-and-labels.md first unless you already know its labels. The tool creates the issue, its branch, and a draft MR, assigned to the user, in seconds; an invalid label fails fast with the existing ones.',
       'fire: The agent inherits this conversation up to the user\'s request. Write `task` as a self-contained brief of the goal and what was settled. Set `review` and `autoMerge` only from what the user says.',
-      'fire: By default the agent runs on Fable, delegates implementation to Opus subagents, and has its work reviewed by GPT Astra (fire.json). Set `model`, `workerModel` (or "none"), or `reviewer` only when the user asks for other models; their request overrides these defaults.',
+      'fire: By default the agent runs on Opus and implements the change itself; on Fable, only when the user asks for it, it delegates implementation to Opus subagents. Its work is reviewed by GPT Astra (fire.json). Set `model`, `workerModel` (or "none"), or `reviewer` only when the user asks for other models; their request overrides these defaults.',
       'fire: Once it returns, reply with the message its result prescribes, in that exact shape, and do not work on that task in this session.',
     ],
     parameters: fireSchema,
@@ -451,7 +451,7 @@ export default function (pi: ExtensionAPI) {
       if (!modelRef) throw new Error('fire needs a model for the new agent: none in fire.json, nor a current one');
       const model = await checkModel(ctx.modelRegistry, modelRef, 'agent', signal);
 
-      const workerRef = params.workerModel ?? config.workerModel;
+      const workerRef = params.workerModel ?? config.workerModels[model];
       const workerModel = workerRef && workerRef !== 'none' ? await checkModel(ctx.modelRegistry, workerRef, 'worker', signal) : undefined;
 
       const review: Review = params.review ?? 'standard';
@@ -625,11 +625,13 @@ export default function (pi: ExtensionAPI) {
       return;
     }
 
-    const { REX_SESSION: rexSession, REX_BLOCK: rexBlock } = process.env;
-    if (!rexSession || !rexBlock) {
+    const pane = await ownPane();
+    if (!pane) {
       ctx.ui.notify('This pi does not run in a Rex pane', 'warning');
       return;
     }
+
+    const { session: rexSession, block: rexBlock } = pane;
 
     // Ends this pi with its pane: the stale lock and pane record are told apart by their dead pid.
     const closePane = async () => {
@@ -893,11 +895,15 @@ export default function (pi: ExtensionAPI) {
     startWatching(ctx);
 
     // An interactive pi only: a subagent runs in its parent's pane, which is not its own to claim.
-    const { REX_SESSION: rexSession, REX_BLOCK: rexBlock } = process.env;
-    if (sessionFile && rexSession && rexBlock && ctx.hasUI) {
-      const record: PaneRecord = { pid: process.pid, session: rexSession, block: rexBlock };
-      paneFile = paneFileOf(sessionFile);
-      writeFileSync(paneFile, JSON.stringify(record));
+    if (sessionFile && process.env.REX_BLOCK && ctx.hasUI) {
+      const file = paneFileOf(sessionFile);
+      paneFile = file;
+      void ownPane()
+        .then((pane) => {
+          // The session may have shut down, or changed, while the pane was looked up.
+          if (pane && paneFile === file) writeFileSync(file, JSON.stringify({ pid: process.pid, ...pane } satisfies PaneRecord));
+        })
+        .catch(() => {});
     }
 
     if (!fired || !sessionFile) return;
