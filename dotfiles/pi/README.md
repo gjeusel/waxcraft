@@ -578,7 +578,7 @@ version or billing checksum patch is maintained locally.
 
 `models.json` overrides `openai-codex/gpt-6.1-sol` and `openai-codex/gpt-6-luna` to use
 1,000,000-token contexts, retaining Pi's native output limits, pricing tiers, and capabilities.
-`gpt-6-astra` keeps Pi's default context limit. These overrides opt into long contexts; the
+These overrides opt into long contexts; the
 Codex backend must support them, and inputs above 272,000 tokens enter the higher pricing tier.
 Other OpenAI and native Anthropic model definitions come from Pi's catalog. The custom Mistral EU
 endpoint and OpenRouter Ox Alpha definition remain in `models.json`. Explicit `claude-code`

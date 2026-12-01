@@ -8,11 +8,10 @@
   "defaultProvider": "claude-code",
   "defaultModel": "claude-opus-5-5",
   "defaultThinkingLevel": "high",
-  "hideThinkingBlock": false,
+  "hideThinkingBlock": true,
   "showHardwareCursor": true,
   "enabledModels": [
     "openai-codex/gpt-6.2-astra",
-    "openai-codex/gpt-6-astra",
     "openai-codex/gpt-6.2-sol",
     "openai-codex/gpt-6-luna",
     "mistral-eu/zai-glm-5-3",
@@ -31,8 +30,7 @@
     "claude-code/claude-opus-5-5": "high",
     "openai-codex/gpt-6-luna": "high",
     "openai-codex/gpt-6.2-sol": "high",
-    "openai-codex/gpt-6.2-astra": "high",
-    "openai-codex/gpt-6-astra": "high"
+    "openai-codex/gpt-6.2-astra": "high"
   },
   "skills": [
     "!../../.claude/skills/synced/**",

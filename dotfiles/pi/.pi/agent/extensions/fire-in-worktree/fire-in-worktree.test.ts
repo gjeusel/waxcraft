@@ -100,7 +100,7 @@ test('fire.json gives the reviewers by provider, with a default', () => {
 
   assert.equal(config.model, 'claude-code/claude-opus-5-5');
   assert.deepEqual(config.workerModels, { 'claude-code/claude-fable-5-2': 'claude-code/claude-opus-5-5' });
-  assert.deepEqual(reviewersFor(config, 'claude-code'), { standard: 'openai-codex/gpt-6-astra', thorough: 'openai-codex/gpt-6-astra' });
+  assert.deepEqual(reviewersFor(config, 'claude-code'), { standard: 'openai-codex/gpt-6.2-astra', thorough: 'openai-codex/gpt-6.2-astra' });
   assert.deepEqual(reviewersFor(config, 'openai-codex'), { standard: 'claude-code/claude-opus-5-5', thorough: 'claude-code/claude-fable-5-2' });
 });
 
@@ -344,8 +344,8 @@ test('a model unknown to the session is looked up again after one refresh of its
     return { registry: { find, refresh }, refreshed };
   };
 
-  const current = registryOf(['openai-codex/gpt-6-astra'], []);
-  assert.equal(await checkModel(current.registry, 'openai-codex/gpt-6-astra', 'agent'), 'openai-codex/gpt-6-astra');
+  const current = registryOf(['openai-codex/gpt-6.2-astra'], []);
+  assert.equal(await checkModel(current.registry, 'openai-codex/gpt-6.2-astra', 'agent'), 'openai-codex/gpt-6.2-astra');
   assert.deepEqual(current.refreshed, []);
 
   const stale = registryOf([], ['openai-codex/gpt-6.2-sol']);
