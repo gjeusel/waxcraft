@@ -287,7 +287,6 @@ local theme = lush(function(injected_functions)
     CmpItemKind             { fg=p.muted.darken(-50) },
     CmpItemMenu             { fg=p.overlay },
     CmpItemAbbrDeprecated   { fg=p.surface },
-    CmpItemKindSupermaven   { fg=p.surface },
 
     -- blink-cmp
     BlinkCmpKind              { fg=p.surface.darken(-30) },

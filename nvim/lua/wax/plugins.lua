@@ -800,10 +800,11 @@ return {
 
   --------- LSP ---------
   {
-    "supermaven-inc/supermaven-nvim",
-    event = "VeryLazy",
+    "milanglacier/minuet-ai.nvim",
+    -- Not VeryLazy: the auto trigger is enabled on FileType, which must fire after setup.
+    event = { "BufReadPre", "BufNewFile" },
     config = function()
-      require("wax.plugcfg.supermaven")
+      require("wax.plugcfg.minuet")
     end,
   },
   {

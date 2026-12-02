@@ -354,10 +354,9 @@ local theme = lush(function(injected_functions)
     CmpItemKind             { fg=p.night3.darken(-50) },
     CmpItemMenu             { fg=p.night2 },
     CmpItemAbbrDeprecated   { fg=p.night1 },
-    CmpItemKindSupermaven   { fg=p.night1 },
 
-    -- supermaven
-    SupermavenSuggestion    { fg=p.night1.lighten(20) },
+    -- minuet-ai
+    MinuetVirtualText       { fg=p.night1.lighten(20) },
 
     -- blink-cmp
     BlinkCmpKind              { fg=p.night1.darken(-30) },

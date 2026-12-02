@@ -1,21 +1,16 @@
-local log_level = "off"
-if vim.tbl_contains({ "trace", "debug", "info" }, waxopts.loglevel) then
-  log_level = waxopts.loglevel
-end
-
 -- Filetypes that are almost always sensitive config (shells, env, secrets).
--- Disabled outright via ignore_filetypes — covers symlinked dotfiles regardless of path.
+-- Disabled outright by filetype — covers symlinked dotfiles regardless of path.
 local sensitive_filetypes = {
-  ["dap-repl"] = true,
-  jsonc = true,
-  json = true,
-  zsh = true,
-  bash = true,
-  sh = true,
-  fish = true,
-  conf = true,
-  gitconfig = true,
-  netrc = true,
+  "dap-repl",
+  "jsonc",
+  "json",
+  "zsh",
+  "bash",
+  "sh",
+  "fish",
+  "conf",
+  "gitconfig",
+  "netrc",
 }
 
 local function path_is_sensitive(fpath)
@@ -117,26 +112,63 @@ local function should_disable()
   return is_big_file(bufname)
 end
 
-require("supermaven-nvim").setup({
-  keymaps = {
-    accept_suggestion = "<C-space>",
-    clear_suggestion = "<C-]>",
-    accept_word = "<C-j>",
+require("minuet").setup({
+  provider = "codestral",
+  provider_options = {
+    codestral = {
+      model = "codestral-latest",
+      -- La Plateforme endpoint, so the regular MISTRAL_API_KEY works (the codestral.mistral.ai
+      -- endpoint needs a dedicated Codestral key).
+      end_point = "https://api.mistral.ai/v1/fim/completions",
+      api_key = "MISTRAL_API_KEY",
+      stream = true,
+      optional = {
+        max_tokens = 256,
+        stop = { "\n\n" },
+      },
+    },
   },
-  ignore_filetypes = sensitive_filetypes,
-  condition = should_disable,
-  log_level = log_level,
+  n_completions = 1,
+  -- Keep the context small: lower latency and cost.
+  context_window = 8000,
+  throttle = 1000,
+  debounce = 300,
+  request_timeout = 3,
+  notify = vim.tbl_contains({ "trace", "debug", "info" }, waxopts.loglevel) and "verbose"
+    or "error",
+  -- Ghost text only: keep minuet out of blink.cmp's menu.
+  blink = { enable_auto_complete = false },
+  virtualtext = {
+    auto_trigger_ft = { "*" },
+    auto_trigger_ignore_ft = sensitive_filetypes,
+    show_on_completion_menu = false,
+    keymap = {
+      accept = "<C-space>",
+      accept_word = "<C-j>",
+      dismiss = "<C-]>",
+    },
+  },
+  enable_predicates = {
+    -- Paid API: off until toggled with <leader>tc.
+    function()
+      return vim.g.minuet_enabled == true
+    end,
+    -- Runs on every typing pause: cache the path checks per buffer.
+    function()
+      if vim.b.minuet_disabled == nil then
+        vim.b.minuet_disabled = should_disable()
+      end
+
+      return not vim.b.minuet_disabled
+    end,
+  },
 })
 
--- supermaven-nvim only consults `condition` on BufEnter, and since we load on
--- VeryLazy, the BufEnter for the file passed on the CLI (e.g. `nvim big.csv`)
--- has already fired by the time the listener registers. Without this, the
--- plugin keeps running on the initial buffer and CursorMoved triggers a
--- full-buffer get_text on every move. Re-run the check once for the current buf.
-if should_disable() then
-  require("supermaven-nvim.api").stop()
-end
+vim.keymap.set("n", "<leader>tc", function()
+  vim.g.minuet_enabled = not vim.g.minuet_enabled
+  if not vim.g.minuet_enabled then
+    require("minuet.virtualtext").action.dismiss()
+  end
 
--- Use custom highlight group for inline suggestions
-local preview = require("supermaven-nvim.completion_preview")
-preview.suggestion_group = "SupermavenSuggestion"
+  vim.notify("Minuet completion " .. (vim.g.minuet_enabled and "enabled" or "disabled"))
+end, { desc = "Toggle Minuet AI completion" })

@@ -36,20 +36,6 @@ local function lsp_progress()
   })
 end
 
-local function supermaven_status()
-  local ok, api = pcall(require, "supermaven-nvim.api")
-  if ok and api.is_running() then
-    return "  "
-  else
-    return ""
-  end
-  -- if vim.g.SUPERMAVEN_DISABLED == 1 then
-  --   return ""
-  -- else
-  --   return "  "
-  -- end
-end
-
 local function make_theme()
   local sober_theme = {
     a = "LualineA",
@@ -212,7 +198,6 @@ require("lualine").setup({
       relative_path,
     },
     lualine_y = {
-      supermaven_status,
       "location",
       "progress",
     },
@@ -226,7 +211,6 @@ require("lualine").setup({
       relative_path,
     },
     lualine_y = {
-      supermaven_status,
       "location",
       "progress",
     },
