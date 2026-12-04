@@ -2,15 +2,21 @@
  * Cloudflare Worker serving shared artifacts from KV, deployed once per share target with wrangler
  * (see wrangler.example.toml).
  *
- * KV layout: `<shareId>` holds the hash of the latest version, `<shareId>/<hash>` holds a version's
- * HTML. Pinned versions stay readable until their own expiry, after newer uploads. The optional
- * `not-found` key holds the HTML served with every 404.
+ * KV layout: `<shareId>` holds the hash of the latest version, with the share's owner in its
+ * metadata when an enrolled token created it; `<shareId>/<hash>` holds a version's HTML. Pinned
+ * versions stay readable until their own expiry, after newer uploads. The optional `not-found` key
+ * holds the HTML served with every 404. `enrolled:<sha256 of token>` holds an enrolled token's
+ * username and expiry.
+ *
+ * With `GITLAB_GROUP` set, `POST /_enroll` trades a GitLab token of a member of that group for an
+ * enrolled token, valid 30 days, that may upload new shares and update or delete its own.
  */
 
 /** The subset of the Workers KV binding this worker uses. */
 export interface KVNamespace {
   get(key: string): Promise<string | null>;
-  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  getWithMetadata<Metadata>(key: string): Promise<{ value: string | null; metadata: Metadata | null }>;
+  put(key: string, value: string, options?: { expirationTtl?: number; metadata?: unknown }): Promise<void>;
   delete(key: string): Promise<void>;
   list(options: { prefix: string; cursor?: string }): Promise<{
     keys: { name: string }[];
@@ -24,6 +30,22 @@ export interface Env {
   SHARE_TOKEN?: string;
   /** Where `/` redirects; without it, `/` is a 404. */
   ROOT_REDIRECT?: string;
+  /** Group path or numeric id whose members may enroll; without it, `/_enroll` is a 404. */
+  GITLAB_GROUP?: string;
+  /** Defaults to `https://gitlab.com`. */
+  GITLAB_URL?: string;
+  /** Minimum group access level to enroll; defaults to 30 (Developer). */
+  GITLAB_MIN_ACCESS_LEVEL?: string;
+}
+
+/** Who a request's bearer token belongs to: `username` is null for `SHARE_TOKEN`. */
+export interface Caller {
+  username: string | null;
+  expiresAt: string | null;
+}
+
+interface PointerMetadata {
+  owner?: string;
 }
 
 /** KV key of an optional custom not-found page; a share id is 32 hex characters, so never this. */
@@ -33,6 +55,15 @@ export const HASH_LENGTH = 16;
 export const MIN_TTL_SECONDS = 60;
 /** KV's value size limit. */
 export const MAX_PAGE_BYTES = 25 * 1024 * 1024;
+
+/** Prefix of enrolled token keys: no share id, version key or share listing prefix starts so. */
+export const ENROLLED_KEY_PREFIX = 'enrolled:';
+export const ENROLLED_TOKEN_TTL_SECONDS = 30 * 86_400;
+
+const DEFAULT_GITLAB_URL = 'https://gitlab.com';
+const DEFAULT_GITLAB_MIN_ACCESS_LEVEL = 30;
+const GITLAB_USER_AGENT = 'pi-artifact-share';
+const ENROLLED_TOKEN = /^Bearer ([0-9a-f]{64})$/;
 
 const SHARE_ID_PATTERN = '[0-9a-f]{32}';
 const ROUTE = new RegExp(`^/(${SHARE_ID_PATTERN})(?:/([0-9a-f]{${HASH_LENGTH}}))?(/?)$`);
@@ -48,16 +79,26 @@ const NOT_FOUND_PAGE =
   '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Not found</title></head>' +
   '<body><p>This shared page does not exist or has expired.</p></body></html>\n';
 
+function hex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function sha256(bytes: Uint8Array): Promise<string> {
+  return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+}
+
 /** Truncated lowercase-hex SHA-256, used as the version id of an uploaded page. */
 export async function contentHash(bytes: Uint8Array): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return (await sha256(bytes)).slice(0, HASH_LENGTH);
+}
 
-  return hex.slice(0, HASH_LENGTH);
+/** KV key of an enrolled token: its hash, so a KV leak reveals no usable token. */
+export async function enrolledKey(token: string): Promise<string> {
+  return `${ENROLLED_KEY_PREFIX}${await sha256(new TextEncoder().encode(token))}`;
 }
 
 /** Compares SHA-256 digests of both values so the comparison time does not depend on the token. */
-async function isAuthorized(request: Request, token: string | undefined): Promise<boolean> {
+async function isShareToken(request: Request, token: string | undefined): Promise<boolean> {
   if (!token) return false;
 
   const encoder = new TextEncoder();
@@ -71,6 +112,17 @@ async function isAuthorized(request: Request, token: string | undefined): Promis
   for (let index = 0; index < expected.length; index++) difference |= given[index] ^ expected[index];
 
   return difference === 0;
+}
+
+async function authenticate(request: Request, env: Env): Promise<Caller | null> {
+  if (await isShareToken(request, env.SHARE_TOKEN)) return { username: null, expiresAt: null };
+
+  const [, token] = ENROLLED_TOKEN.exec(request.headers.get('authorization') ?? '') ?? [];
+  if (!token) return null;
+
+  const record = await env.ARTIFACTS.get(await enrolledKey(token));
+
+  return record === null ? null : (JSON.parse(record) as Caller);
 }
 
 function page(request: Request, status: number, html: string, cacheControl: string): Response {
@@ -89,7 +141,68 @@ function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }
 
-async function upload(request: Request, env: Env, shareId: string, hash: string): Promise<Response> {
+/**
+ * Check the caller's GitLab token against the group, then issue an enrolled token. The GitLab token
+ * is only forwarded to GitLab, never stored; an invalid one costs a single GitLab call.
+ */
+async function enroll(request: Request, env: Env, gitlabFetch: typeof fetch): Promise<Response> {
+  const authorization = request.headers.get('authorization') ?? '';
+  if (!/^Bearer \S+$/.test(authorization)) return json(401, { error: 'Missing GitLab token' });
+
+  const api = `${(env.GITLAB_URL ?? DEFAULT_GITLAB_URL).replace(/\/+$/, '')}/api/v4`;
+  const minAccessLevel = Number(env.GITLAB_MIN_ACCESS_LEVEL ?? DEFAULT_GITLAB_MIN_ACCESS_LEVEL);
+  const get = async (path: string) => {
+    const response = await gitlabFetch(`${api}${path}`, {
+      headers: { authorization, accept: 'application/json', 'user-agent': GITLAB_USER_AGENT },
+    });
+
+    return { status: response.status, body: response.ok ? ((await response.json()) as Record<string, unknown>) : null };
+  };
+  const rejected = json(401, { error: 'GitLab rejected the token' });
+  const ineligible = json(403, { error: `Not an eligible member of GitLab group ${env.GITLAB_GROUP}` });
+  const unexpected = (status: number) => json(502, { error: `Unexpected GitLab response: HTTP ${status}` });
+
+  try {
+    const user = await get('/user');
+    if (user.status === 401 || user.status === 403) return rejected;
+    if (!user.body || typeof user.body.id !== 'number' || typeof user.body.username !== 'string') {
+      return unexpected(user.status);
+    }
+
+    const isActiveHuman = user.body.state === 'active' && user.body.bot !== true;
+    if (!isActiveHuman) return ineligible;
+
+    const member = await get(`/groups/${encodeURIComponent(env.GITLAB_GROUP!)}/members/all/${user.body.id}`);
+    if (member.status === 401 || member.status === 403) return rejected;
+    if (member.status === 404) return ineligible;
+    if (!member.body) return unexpected(member.status);
+
+    const accessLevel = member.body.access_level;
+    const isEligibleMember = member.body.state === 'active' && typeof accessLevel === 'number' && accessLevel >= minAccessLevel;
+    if (!isEligibleMember) return ineligible;
+
+    const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+    const caller: Caller = {
+      username: user.body.username,
+      expiresAt: new Date(Date.now() + ENROLLED_TOKEN_TTL_SECONDS * 1000).toISOString(),
+    };
+    await env.ARTIFACTS.put(await enrolledKey(token), JSON.stringify(caller), {
+      expirationTtl: ENROLLED_TOKEN_TTL_SECONDS,
+    });
+
+    return json(200, { token, ...caller });
+  } catch {
+    return json(502, { error: 'GitLab is unreachable or answered unexpectedly' });
+  }
+}
+
+async function upload(
+  request: Request,
+  env: Env,
+  shareId: string,
+  hash: string,
+  owner: string | null,
+): Promise<Response> {
   const ttl = new URL(request.url).searchParams.get('ttl') ?? '';
   const ttlSeconds = ttl === 'never' ? undefined : Number(ttl);
   const isValidTtl = ttl === 'never' || (/^\d+$/.test(ttl) && ttlSeconds! >= MIN_TTL_SECONDS);
@@ -111,7 +224,7 @@ async function upload(request: Request, env: Env, shareId: string, hash: string)
   // Rewriting both keys refreshes the expiry of the whole share, including on an unchanged page.
   const options = ttlSeconds === undefined ? {} : { expirationTtl: ttlSeconds };
   await env.ARTIFACTS.put(`${shareId}/${hash}`, html, options);
-  await env.ARTIFACTS.put(shareId, hash, options);
+  await env.ARTIFACTS.put(shareId, hash, owner === null ? options : { ...options, metadata: { owner } });
 
   const origin = new URL(request.url).origin;
   const expiresAt = ttlSeconds === undefined ? null : new Date(Date.now() + ttlSeconds * 1000).toISOString();
@@ -132,7 +245,8 @@ async function unshare(env: Env, shareId: string): Promise<Response> {
   return new Response(null, { status: 204 });
 }
 
-export async function handleRequest(request: Request, env: Env): Promise<Response> {
+/** `gitlabFetch` serves the GitLab calls of `/_enroll`; the runtime calls `fetch` below instead. */
+export async function handleRequest(request: Request, env: Env, gitlabFetch: typeof fetch = fetch): Promise<Response> {
   const { pathname } = new URL(request.url);
   const isRead = request.method === 'GET' || request.method === 'HEAD';
 
@@ -143,15 +257,33 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 
   if (pathname === '/' && isRead && env.ROOT_REDIRECT) return Response.redirect(env.ROOT_REDIRECT, 302);
 
+  if (pathname === '/_enroll' && request.method === 'POST' && env.GITLAB_GROUP) {
+    return enroll(request, env, gitlabFetch);
+  }
+
+  if (pathname === '/_whoami' && request.method === 'GET') {
+    const caller = await authenticate(request, env);
+
+    return caller ? json(200, caller) : json(401, { error: 'Unauthorized' });
+  }
+
   const [, shareId, hash, slash] = ROUTE.exec(pathname) ?? [];
   if (!shareId) return notFound(request, env);
 
   if (request.method === 'PUT' || request.method === 'DELETE') {
     const isWriteRoute = request.method === 'PUT' ? hash !== undefined && !slash : hash === undefined && !slash;
     if (!isWriteRoute) return notFound(request, env);
-    if (!(await isAuthorized(request, env.SHARE_TOKEN))) return json(401, { error: 'Unauthorized' });
 
-    return request.method === 'PUT' ? upload(request, env, shareId, hash) : unshare(env, shareId);
+    const caller = await authenticate(request, env);
+    if (!caller) return json(401, { error: 'Unauthorized' });
+
+    // A new share belongs to its enrolled creator; `SHARE_TOKEN` keeps an existing share's owner.
+    const pointer = await env.ARTIFACTS.getWithMetadata<PointerMetadata>(shareId);
+    const owner = pointer.value === null ? caller.username : (pointer.metadata?.owner ?? null);
+    const isAllowed = caller.username === null || owner === caller.username;
+    if (!isAllowed) return json(403, { error: 'Not the owner' });
+
+    return request.method === 'PUT' ? upload(request, env, shareId, hash, owner) : unshare(env, shareId);
   }
 
   if (!isRead) return notFound(request, env);
@@ -166,4 +298,5 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
   return page(request, 200, html, cacheControl);
 }
 
-export default { fetch: handleRequest };
+// Not `handleRequest` itself: the runtime passes its execution context as the third argument.
+export default { fetch: (request: Request, env: Env) => handleRequest(request, env) };

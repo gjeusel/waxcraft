@@ -14,27 +14,47 @@ import {
   type ShareConfig,
 } from './share.ts';
 import { publishArtifact, readArtifact, type ArtifactMeta } from './store.ts';
-import { contentHash, handleRequest, type Env, type KVNamespace } from './worker/worker.ts';
+import {
+  contentHash,
+  enrolledKey,
+  ENROLLED_TOKEN_TTL_SECONDS,
+  handleRequest,
+  type Env,
+  type KVNamespace,
+} from './worker/worker.ts';
 
 const TOKEN = 'secret-token';
 const ORIGIN = 'https://share.example';
 const SHARE_ID = 'a'.repeat(32);
 
-/** In-memory KV recording the TTL of each write. */
-function fakeKv(): KVNamespace & { values: Map<string, string>; ttls: Map<string, number | undefined> } {
+/** In-memory KV recording the TTL of each write; like KV, a write replaces the key's metadata. */
+function fakeKv(): KVNamespace & {
+  values: Map<string, string>;
+  ttls: Map<string, number | undefined>;
+  metadata: Map<string, unknown>;
+} {
   const values = new Map<string, string>();
   const ttls = new Map<string, number | undefined>();
+  const metadata = new Map<string, unknown>();
 
   return {
     values,
     ttls,
+    metadata,
     get: async (key) => values.get(key) ?? null,
+    getWithMetadata: async <Metadata>(key: string) => ({
+      value: values.get(key) ?? null,
+      metadata: (metadata.get(key) ?? null) as Metadata | null,
+    }),
     put: async (key, value, options) => {
       values.set(key, value);
       ttls.set(key, options?.expirationTtl);
+      if (options?.metadata === undefined) metadata.delete(key);
+      else metadata.set(key, options.metadata);
     },
     delete: async (key) => {
       values.delete(key);
+      metadata.delete(key);
     },
     list: async ({ prefix }) => ({
       keys: [...values.keys()].filter((key) => key.startsWith(prefix)).map((name) => ({ name })),
@@ -43,13 +63,14 @@ function fakeKv(): KVNamespace & { values: Map<string, string>; ttls: Map<string
   };
 }
 
-function worker(vars: Partial<Env> = {}) {
+function worker(vars: Partial<Env> = {}, gitlabFetch?: typeof fetch) {
   const kv = fakeKv();
   const env: Env = { ARTIFACTS: kv, SHARE_TOKEN: TOKEN, ...vars };
-  const call = (path: string, init: RequestInit = {}) => handleRequest(new Request(`${ORIGIN}${path}`, init), env);
-  const put = async (html: string, ttl = '86400', token = TOKEN) => {
+  const call = (path: string, init: RequestInit = {}) =>
+    handleRequest(new Request(`${ORIGIN}${path}`, init), env, gitlabFetch);
+  const put = async (html: string, ttl = '86400', token = TOKEN, shareId = SHARE_ID) => {
     const hash = await contentHash(new TextEncoder().encode(html));
-    const response = await call(`/${SHARE_ID}/${hash}?ttl=${ttl}`, {
+    const response = await call(`/${shareId}/${hash}?ttl=${ttl}`, {
       method: 'PUT',
       headers: { authorization: `Bearer ${token}` },
       body: html,
@@ -165,6 +186,194 @@ test('worker redirects / when ROOT_REDIRECT is set, and serves the KV not-found 
     assert.equal(await response.text(), '<h1>Custom</h1>', path);
   }
   assert.equal(await (await call(`/${SHARE_ID}/`, { method: 'HEAD' })).text(), '');
+});
+
+const GITLAB = { GITLAB_GROUP: 'my-group/sub', GITLAB_URL: 'https://gitlab.example.com/' };
+
+interface GitlabUser {
+  id: number;
+  username: string;
+  state?: string;
+  bot?: boolean;
+  member?: { state?: string; access_level: number };
+}
+
+/** A GitLab API knowing one personal access token per user, recording the URLs it is called on. */
+function fakeGitlab(users: Record<string, GitlabUser>) {
+  const calls: { url: string; userAgent: string | null }[] = [];
+  const reply = (status: number, body: unknown = {}) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const gitlabFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const request = new Request(input, init);
+    calls.push({ url: request.url, userAgent: request.headers.get('user-agent') });
+
+    const user = users[request.headers.get('authorization')?.replace('Bearer ', '') ?? ''];
+    if (!user) return reply(401, { message: '401 Unauthorized' });
+    if (request.url === 'https://gitlab.example.com/api/v4/user') {
+      return reply(200, { id: user.id, username: user.username, state: user.state ?? 'active', bot: user.bot ?? false });
+    }
+    if (request.url === `https://gitlab.example.com/api/v4/groups/my-group%2Fsub/members/all/${user.id}`) {
+      return user.member ? reply(200, { id: user.id, state: 'active', ...user.member }) : reply(404);
+    }
+
+    return reply(500);
+  }) as typeof fetch;
+
+  return { calls, gitlabFetch };
+}
+
+const GITLAB_USERS: Record<string, GitlabUser> = {
+  'glpat-alice': { id: 1, username: 'alice', member: { access_level: 30 } },
+  'glpat-bob': { id: 2, username: 'bob', member: { access_level: 40 } },
+  'glpat-guest': { id: 3, username: 'guest', member: { access_level: 10 } },
+  'glpat-outsider': { id: 4, username: 'outsider' },
+  'glpat-blocked': { id: 5, username: 'blocked', state: 'blocked', member: { access_level: 50 } },
+  'glpat-bot': { id: 6, username: 'bot', bot: true, member: { access_level: 50 } },
+  'glpat-gone': { id: 7, username: 'gone', member: { state: 'blocked', access_level: 50 } },
+};
+
+function enrollingWorker(vars: Partial<Env> = GITLAB) {
+  const gitlab = fakeGitlab(GITLAB_USERS);
+  const instance = worker(vars, gitlab.gitlabFetch);
+  const enroll = (gitlabToken?: string) =>
+    instance.call('/_enroll', {
+      method: 'POST',
+      headers: gitlabToken === undefined ? {} : { authorization: `Bearer ${gitlabToken}` },
+    });
+  const enrolledToken = async (gitlabToken: string) => ((await (await enroll(gitlabToken)).json()) as { token: string }).token;
+
+  return { ...instance, gitlab, enroll, enrolledToken };
+}
+
+test('enrollment is a 404 without GITLAB_GROUP', async () => {
+  const { kv, gitlab, enroll } = enrollingWorker({});
+
+  const response = await enroll('glpat-alice');
+  assert.equal(response.status, 404);
+  assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
+  assert.equal(gitlab.calls.length, 0);
+  assert.equal(kv.values.size, 0);
+});
+
+test('enrollment rejects missing or invalid tokens and ineligible users, without writing to KV', async () => {
+  const { kv, gitlab, enroll } = enrollingWorker();
+  const expectError = async (gitlabToken: string | undefined, status: number) => {
+    const response = await enroll(gitlabToken);
+    assert.equal(response.status, status, gitlabToken);
+    assert.equal(typeof ((await response.json()) as { error: unknown }).error, 'string');
+  };
+
+  await expectError(undefined, 401);
+  assert.equal(gitlab.calls.length, 0, 'no GitLab call without a token');
+
+  await expectError('glpat-wrong', 401);
+  assert.equal(gitlab.calls.length, 1, 'an invalid token costs one GitLab call');
+
+  for (const gitlabToken of ['glpat-outsider', 'glpat-guest', 'glpat-blocked', 'glpat-bot', 'glpat-gone']) {
+    await expectError(gitlabToken, 403);
+  }
+  assert.equal(kv.values.size, 0);
+});
+
+test('enrollment answers 502 when GitLab is unreachable or unexpected', async () => {
+  const unreachable = worker(GITLAB, (async () => {
+    throw new TypeError('fetch failed');
+  }) as typeof fetch);
+  const failing = worker(GITLAB, (async () => new Response('oops', { status: 500 })) as typeof fetch);
+  const html = worker(GITLAB, (async () => new Response('<html>', { status: 200 })) as typeof fetch);
+
+  for (const { call, kv } of [unreachable, failing, html]) {
+    const response = await call('/_enroll', { method: 'POST', headers: { authorization: 'Bearer glpat-alice' } });
+    assert.equal(response.status, 502);
+    assert.equal(typeof ((await response.json()) as { error: unknown }).error, 'string');
+    assert.equal(kv.values.size, 0);
+  }
+});
+
+test('enrollment issues a 30-day token, stored hashed, that whoami recognizes', async () => {
+  const { kv, gitlab, call, enroll } = enrollingWorker();
+
+  const response = await enroll('glpat-alice');
+  assert.equal(response.status, 200);
+  const body = (await response.json()) as { token: string; username: string; expiresAt: string };
+  assert.match(body.token, /^[0-9a-f]{64}$/);
+  assert.equal(body.username, 'alice');
+  const lifetime = Date.parse(body.expiresAt) - Date.now();
+  assert.ok(Math.abs(lifetime - ENROLLED_TOKEN_TTL_SECONDS * 1000) < 60_000);
+  assert.deepEqual(gitlab.calls.map((call) => call.url), [
+    'https://gitlab.example.com/api/v4/user',
+    'https://gitlab.example.com/api/v4/groups/my-group%2Fsub/members/all/1',
+  ]);
+  assert.ok(gitlab.calls.every((call) => call.userAgent), 'GitLab calls send a User-Agent');
+
+  const key = await enrolledKey(body.token);
+  assert.deepEqual([...kv.values.keys()], [key]);
+  assert.match(key, /^enrolled:[0-9a-f]{64}$/);
+  assert.ok(!key.includes(body.token), 'the token itself is never a key');
+  assert.equal(kv.ttls.get(key), 30 * 86_400);
+  for (const [name, value] of kv.values) {
+    assert.ok(![name, value].some((text) => text.includes('glpat-') || text.includes(body.token)));
+  }
+
+  const whoami = (token: string) => call('/_whoami', { headers: { authorization: `Bearer ${token}` } });
+  const enrolled = await whoami(body.token);
+  assert.equal(enrolled.status, 200);
+  assert.deepEqual(await enrolled.json(), { username: 'alice', expiresAt: body.expiresAt });
+  assert.deepEqual(await (await whoami(TOKEN)).json(), { username: null, expiresAt: null });
+  assert.equal((await whoami('0'.repeat(64))).status, 401);
+  assert.equal((await whoami('glpat-alice')).status, 401);
+  assert.equal((await call('/_whoami')).status, 401);
+});
+
+test('an enrolled token owns the shares it creates; SHARE_TOKEN can still write and delete anything', async () => {
+  const { kv, call, put, enrolledToken } = enrollingWorker();
+  const alice = await enrolledToken('glpat-alice');
+  const bob = await enrolledToken('glpat-bob');
+  const remove = (token: string, shareId = SHARE_ID) =>
+    call(`/${shareId}`, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
+  const errorOf = async (response: Response) => ((await response.json()) as { error: string }).error;
+
+  assert.equal((await put('<p>one</p>', '86400', alice)).response.status, 200);
+  assert.deepEqual(kv.metadata.get(SHARE_ID), { owner: 'alice' });
+  assert.equal((await put('<p>two</p>', '86400', alice)).response.status, 200, 'the owner updates its share');
+  assert.equal(await (await call(`/${SHARE_ID}/`)).text(), '<p>two</p>');
+
+  const intruder = await put('<p>bob</p>', '86400', bob);
+  assert.equal(intruder.response.status, 403);
+  assert.equal(await errorOf(intruder.response), 'Not the owner');
+  assert.equal((await remove(bob)).status, 403);
+  assert.equal(await (await call(`/${SHARE_ID}/`)).text(), '<p>two</p>');
+
+  assert.equal((await put('<p>admin</p>', 'never')).response.status, 200);
+  assert.deepEqual(kv.metadata.get(SHARE_ID), { owner: 'alice' }, 'SHARE_TOKEN keeps the owner');
+  assert.equal(kv.ttls.get(SHARE_ID), undefined);
+  assert.equal((await put('<p>three</p>', '86400', alice)).response.status, 200);
+
+  const adminShare = 'b'.repeat(32);
+  assert.equal((await put('<p>admin</p>', '86400', TOKEN, adminShare)).response.status, 200);
+  assert.equal((await put('<p>alice</p>', '86400', alice, adminShare)).response.status, 403, 'owner-less share');
+  assert.equal((await remove(alice, adminShare)).status, 403);
+  assert.equal((await remove(TOKEN, adminShare)).status, 204);
+
+  assert.equal((await remove(bob, 'c'.repeat(32))).status, 204, 'deleting a missing share');
+  assert.equal((await remove(TOKEN, 'c'.repeat(32))).status, 204);
+  assert.equal((await put('<p>x</p>', '86400', 'f'.repeat(64))).response.status, 401, 'an unknown token');
+
+  assert.equal((await remove(alice)).status, 204);
+  assert.equal((await call(`/${SHARE_ID}/`)).status, 404);
+  assert.equal([...kv.values.keys()].filter((key) => key.startsWith('enrolled:')).length, 2, 'tokens survive');
+  for (const [name, value] of kv.values) assert.ok(!name.includes('glpat-') && !value.includes('glpat-'));
+});
+
+test('a pointer from before ownership (a plain hash, no metadata) is still served and owner-less', async () => {
+  const { kv, call, put, enrolledToken } = enrollingWorker();
+  kv.values.set(SHARE_ID, '0123456789abcdef');
+  kv.values.set(`${SHARE_ID}/0123456789abcdef`, '<p>old</p>');
+
+  assert.equal(await (await call(`/${SHARE_ID}/`)).text(), '<p>old</p>');
+  assert.equal((await put('<p>new</p>', '86400', await enrolledToken('glpat-alice'))).response.status, 403);
+  assert.equal((await put('<p>new</p>')).response.status, 200);
+  assert.equal(kv.metadata.has(SHARE_ID), false);
 });
 
 const PERSO = 'https://perso.example';

@@ -23,3 +23,7 @@ binding = "ARTIFACTS"
 # Optional: where `/` redirects (302); without it, `/` is a 404.
 # [vars]
 # ROOT_REDIRECT = "https://example.com"
+# Setting GITLAB_GROUP lets the group's members get their own 30-day upload token at POST /_enroll.
+# GITLAB_GROUP = "my-group"
+# GITLAB_URL = "https://gitlab.com"
+# GITLAB_MIN_ACCESS_LEVEL = "30"

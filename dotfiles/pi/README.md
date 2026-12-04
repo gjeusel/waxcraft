@@ -420,6 +420,34 @@ SaaS, with a zone on Cloudflare (`zone-on-cloudflare.example`) as the origin:
 5. Set `routes = [{ pattern = "share.example.com/*", zone_name = "zone-on-cloudflare.example" }]`,
    deploy, and use `https://share.example.com` as the target's `url`.
 
+##### GitLab enrollment
+
+Optional: lets the members of a GitLab group get their own upload token, without sharing
+`SHARE_TOKEN`, so a client script on their machine can push pages. The client is not part of this
+repository. Enable it with Worker `[vars]` (see `wrangler.example.toml`), then deploy:
+
+- `GITLAB_GROUP`: group path or numeric id, for instance `my-group`; without it, enrollment is off.
+- `GITLAB_URL`: defaults to `https://gitlab.com`.
+- `GITLAB_MIN_ACCESS_LEVEL`: defaults to `30` (Developer).
+
+`POST /_enroll` with `Authorization: Bearer <GitLab token>` checks with GitLab that the caller is an
+active, non-bot user and an active group member at that level, then returns
+`{ "token", "username", "expiresAt" }`: an **enrolled token**, valid 30 days, stored only as its
+SHA-256 and never with the GitLab token. `GET /_whoami` with an upload token returns its `username`
+and `expiresAt` (both `null` for `SHARE_TOKEN`). A share created with an enrolled token is owned by
+its username: other enrolled tokens get 403 on it, and enrolled tokens cannot touch shares created
+with `SHARE_TOKEN`. `SHARE_TOKEN` still writes and deletes any share, keeping its owner.
+
+To revoke one person before expiry, delete their token keys; each value holds the username:
+
+```sh
+npx wrangler kv key list --binding ARTIFACTS --prefix enrolled: --remote -c "$dir/wrangler.toml"
+npx wrangler kv key get 'enrolled:<sha256>' --binding ARTIFACTS --remote -c "$dir/wrangler.toml"
+npx wrangler kv key delete 'enrolled:<sha256>' --binding ARTIFACTS --remote -c "$dir/wrangler.toml"
+```
+
+They can enroll again while still a group member: remove them from the group first.
+
 Per-model default effort levels use Pi's native `modelThinkingLevels` setting in `settings.json`,
 keyed by exact `provider/modelId`; it applies at startup and on every model switch.
 

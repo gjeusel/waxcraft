@@ -326,6 +326,8 @@ function fakeShareBackend(t: TestContext) {
     const values = new Map<string, string>();
     const namespace: KVNamespace = {
       get: async (key) => values.get(key) ?? null,
+      // Pushes here use SHARE_TOKEN, which never records an owner.
+      getWithMetadata: async (key) => ({ value: values.get(key) ?? null, metadata: null }),
       put: async (key, value) => {
         values.set(key, value);
       },
