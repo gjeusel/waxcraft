@@ -15,6 +15,9 @@ dotfiles/.config/nvim/lua/packer_compiled.lua
 
 node_modules/
 
+# Artifacts share worker: wrangler cache.
+.wrangler/
+
 # Pi runtime cache of remote model catalogs, regenerated in ~/.pi/agent.
 dotfiles/pi/.pi/agent/models-store.json
 

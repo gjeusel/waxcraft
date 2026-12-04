@@ -1,12 +1,35 @@
 import { randomBytes } from 'node:crypto';
-import { copyFile, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
+import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
 import { marked } from 'marked';
 
 export const SOURCE_EXTENSIONS = ['.html', '.htm', '.md'] as const;
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,80}$/;
+
+/** Share configuration, beside the artifact directories: see "Sharing artifacts" in the README. */
+export const CONFIG_FILE = 'config.json';
+/** Holds `<target>/token` and friends; matches the id pattern, so it is excluded from artifact ids. */
+export const TARGETS_DIR = 'targets';
+/** Target of a share recorded before targets existed, when no configured target serves its url. */
+const LEGACY_TARGET = 'default';
+
+/** Public copy of the artifact on a target, uploaded by a push; local republishes do not update it. */
+export interface ArtifactShare {
+  /** Name of the target in the share configuration. */
+  target: string;
+  /** Random id reused by every push of the artifact to the target, so the public link stays stable. */
+  id: string;
+  url: string;
+  /** Version id of the shared page, see `contentHash` in worker/worker.ts. */
+  hash: string;
+  /** ISO date, or null when the share never expires. */
+  expiresAt: string | null;
+  sharedAt: string;
+}
 
 export interface ArtifactMeta {
   id: string;
@@ -18,6 +41,8 @@ export interface ArtifactMeta {
   createdAt: string;
   updatedAt: string;
   version: number;
+  /** One per target, sorted by target name. */
+  shares: ArtifactShare[];
 }
 
 export interface PublishRequest {
@@ -40,7 +65,7 @@ export function defaultStoreDir(): string {
 }
 
 export function isArtifactId(id: string): boolean {
-  return ID_PATTERN.test(id);
+  return ID_PATTERN.test(id) && id !== TARGETS_DIR;
 }
 
 export function artifactDir(storeDir: string, id: string): string {
@@ -54,7 +79,7 @@ export function pagePath(storeDir: string, id: string): string {
 }
 
 /** Stored copy of the last published source, used when the original file is gone. */
-export function storedSourcePath(storeDir: string, meta: ArtifactMeta): string {
+export function storedSourcePath(storeDir: string, meta: Pick<ArtifactMeta, 'id' | 'source'>): string {
   const extension = extname(meta.source).toLowerCase() === '.md' ? '.md' : '.html';
 
   return join(artifactDir(storeDir, meta.id), `source${extension}`);
@@ -145,30 +170,288 @@ export function renderPage(source: string, extension: string, title: string): st
   return isFullDocument ? source : documentShell(title, '', source);
 }
 
-export async function readArtifact(storeDir: string, id: string): Promise<ArtifactMeta | undefined> {
+/** Stored as `PRAGMA user_version`, so a schema change can tell which databases to migrate. */
+const SCHEMA_VERSION = 2;
+
+// `expires_at` is null for a share that never expires.
+const TABLES = `
+  CREATE TABLE artifacts (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    source TEXT NOT NULL,
+    cwd TEXT NOT NULL,
+    session_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    version INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE shares (
+    artifact_id TEXT NOT NULL,
+    target TEXT NOT NULL,
+    id TEXT NOT NULL,
+    url TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    expires_at TEXT,
+    shared_at TEXT NOT NULL,
+    PRIMARY KEY (artifact_id, target)
+  ) STRICT;
+`;
+
+const SCHEMA = `${TABLES} PRAGMA user_version = ${SCHEMA_VERSION};`;
+
+const COLUMNS = 'id, title, source, cwd, session_id, created_at, updated_at, version';
+
+const IMPORT_META = `
+  INSERT INTO artifacts (${COLUMNS})
+  VALUES (:id, :title, :source, :cwd, :sessionId, :createdAt, :updatedAt, :version)
+  ON CONFLICT (id) DO UPDATE SET (${COLUMNS}) = (
+    excluded.id, excluded.title, excluded.source, excluded.cwd, excluded.session_id, excluded.created_at,
+    excluded.updated_at, excluded.version)
+  WHERE excluded.updated_at > artifacts.updated_at
+`;
+
+const UPSERT_SHARE = `
+  INSERT INTO shares (artifact_id, target, id, url, hash, expires_at, shared_at)
+  VALUES (:artifactId, :target, :id, :url, :hash, :expiresAt, :sharedAt)
+  ON CONFLICT (artifact_id, target) DO UPDATE SET id = excluded.id, url = excluded.url,
+    hash = excluded.hash, expires_at = excluded.expires_at, shared_at = excluded.shared_at
+`;
+
+type Row = Record<string, SQLOutputValue>;
+
+function metaFromRow(row: Row, shareRows: Row[]): ArtifactMeta {
+  const meta: ArtifactMeta = {
+    id: row.id as string,
+    title: row.title as string,
+    source: row.source as string,
+    cwd: row.cwd as string,
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
+    version: row.version as number,
+    shares: shareRows.map((share) => ({
+      target: share.target as string,
+      id: share.id as string,
+      url: share.url as string,
+      hash: share.hash as string,
+      expiresAt: share.expires_at as string | null,
+      sharedAt: share.shared_at as string,
+    })),
+  };
+  if (row.session_id !== null) meta.sessionId = row.session_id as string;
+
+  return meta;
+}
+
+/**
+ * Target of a share recorded without one: the configured target whose url prefixes the share's,
+ * else `default`. The config is read leniently, so a broken one cannot block opening the store.
+ */
+function legacyShareTarget(storeDir: string, url: string): string {
+  let targets: Record<string, { url?: unknown }> = {};
   try {
-    return JSON.parse(await readFile(join(artifactDir(storeDir, id), 'meta.json'), 'utf8')) as ArtifactMeta;
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    targets = JSON.parse(readFileSync(join(storeDir, CONFIG_FILE), 'utf8')).targets ?? {};
+  } catch {
+    return LEGACY_TARGET;
+  }
+
+  const match = Object.entries(targets).find(([, target]) => {
+    const base = typeof target?.url === 'string' ? target.url.replace(/\/+$/, '') : undefined;
+
+    return base !== undefined && url.startsWith(`${base}/`);
+  });
+
+  return match?.[0] ?? LEGACY_TARGET;
+}
+
+/** A `meta.json` of the file-based store, whose single share had no target. */
+type LegacyMeta = Omit<ArtifactMeta, 'shares'> & { share?: Omit<ArtifactShare, 'target'> };
+
+/**
+ * Move the version-1 share columns into the `shares` table. The version is checked again under the
+ * write lock, so a session that waited on another's migration finds it done.
+ */
+function migrateSchema(db: DatabaseSync, storeDir: string): void {
+  const isCurrent = () => (db.prepare('PRAGMA user_version').get()!.user_version as number) >= SCHEMA_VERSION;
+  if (isCurrent()) return;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (!isCurrent()) {
+      const shared = db
+        .prepare(
+          `SELECT id AS artifactId, share_id AS id, share_url AS url, share_hash AS hash,
+            share_expires_at AS expiresAt, shared_at AS sharedAt
+          FROM artifacts WHERE share_id IS NOT NULL`,
+        )
+        .all();
+      db.exec(`ALTER TABLE artifacts RENAME TO artifacts_v1; ${TABLES}
+        INSERT INTO artifacts SELECT ${COLUMNS} FROM artifacts_v1;
+        DROP TABLE artifacts_v1;`);
+
+      const upsert = db.prepare(UPSERT_SHARE);
+      for (const share of shared) upsert.run({ ...share, target: legacyShareTarget(storeDir, share.url as string) });
+
+      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
     throw error;
   }
 }
 
-/** Artifacts in the store, most recently updated first. */
-export async function listArtifacts(storeDir: string): Promise<ArtifactMeta[]> {
-  let names: string[];
+/**
+ * Import the `meta.json` files of the previous file-based store, then delete them. A row newer than
+ * its file is kept; a malformed file is skipped and left in place. Concurrent imports are harmless.
+ */
+function importMetaFiles(db: DatabaseSync, storeDir: string): void {
+  const upsert = db.prepare(IMPORT_META);
+  const upsertShare = db.prepare(UPSERT_SHARE);
+  const forgetShares = db.prepare('DELETE FROM shares WHERE artifact_id = ?');
+
+  for (const name of readdirSync(storeDir).filter(isArtifactId)) {
+    const file = join(storeDir, name, 'meta.json');
+    if (!existsSync(file)) continue;
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const meta = JSON.parse(readFileSync(file, 'utf8')) as Partial<LegacyMeta> | null;
+      if (meta?.id !== name) throw new Error(`Misplaced ${file}`);
+
+      // A missing or mistyped field violates the STRICT tables' constraints, so the insert throws.
+      const { changes } = upsert.run({
+        id: meta.id,
+        title: meta.title ?? null,
+        source: meta.source ?? null,
+        cwd: meta.cwd ?? null,
+        sessionId: meta.sessionId ?? null,
+        createdAt: meta.createdAt ?? null,
+        updatedAt: meta.updatedAt ?? null,
+        version: meta.version ?? null,
+      });
+
+      // The file replaced the row, so its share, or its lack of one, replaces the row's shares.
+      if (changes > 0) {
+        forgetShares.run(meta.id);
+        if (meta.share) {
+          upsertShare.run({
+            artifactId: meta.id,
+            target: legacyShareTarget(storeDir, meta.share.url),
+            id: meta.share.id ?? null,
+            url: meta.share.url ?? null,
+            hash: meta.share.hash ?? null,
+            expiresAt: meta.share.expiresAt ?? null,
+            sharedAt: meta.share.sharedAt ?? null,
+          });
+        }
+      }
+      db.exec('COMMIT');
+    } catch {
+      db.exec('ROLLBACK');
+      continue;
+    }
+
+    rmSync(file, { force: true });
+  }
+}
+
+/**
+ * Switching to WAL needs an exclusive lock that the busy timeout does not wait for, so two sessions
+ * creating the database at once could fail: it is built aside, then linked into place atomically.
+ */
+function createDatabase(path: string): void {
+  const temporary = `${path}.${randomBytes(4).toString('hex')}.tmp`;
+  const db = new DatabaseSync(temporary);
+  db.exec(`PRAGMA journal_mode = WAL; ${SCHEMA}`);
+  db.close();
+
   try {
-    names = await readdir(storeDir);
+    linkSync(temporary, path);
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  } finally {
+    rmSync(temporary);
+  }
+}
+
+/**
+ * Metadata lives in `<storeDir>/artifacts.db`, shared by every Pi process. A connection per call
+ * always reads the latest commit and holds nothing open between calls.
+ */
+function withDatabase<T>(storeDir: string, use: (db: DatabaseSync) => T): T {
+  const path = join(storeDir, 'artifacts.db');
+  if (!existsSync(path)) {
+    mkdirSync(storeDir, { recursive: true });
+    createDatabase(path);
   }
 
-  const metas = await Promise.all(names.filter(isArtifactId).map((name) => readArtifact(storeDir, name)));
+  const db = new DatabaseSync(path, { timeout: 5_000 });
+  try {
+    migrateSchema(db, storeDir);
+    importMetaFiles(db, storeDir);
 
-  return metas
-    .filter((meta): meta is ArtifactMeta => meta !== undefined)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return use(db);
+  } finally {
+    db.close();
+  }
+}
+
+/** The artifact of the row with its shares, read on the same connection. */
+function readMeta(db: DatabaseSync, row: Row): ArtifactMeta {
+  const shares = db.prepare('SELECT * FROM shares WHERE artifact_id = ? ORDER BY target').all(row.id);
+
+  return metaFromRow(row, shares);
+}
+
+export async function readArtifact(storeDir: string, id: string): Promise<ArtifactMeta | undefined> {
+  return withDatabase(storeDir, (db) => {
+    const row = db.prepare('SELECT * FROM artifacts WHERE id = ?').get(id);
+
+    return row && readMeta(db, row);
+  });
+}
+
+/** Artifacts in the store, most recently updated first. */
+export async function listArtifacts(storeDir: string): Promise<ArtifactMeta[]> {
+  return withDatabase(storeDir, (db) =>
+    db
+      .prepare('SELECT * FROM artifacts ORDER BY updated_at DESC, id')
+      .all()
+      .map((row) => readMeta(db, row)),
+  );
+}
+
+/**
+ * Record the artifact's share on a target, or forget it when `share` is undefined. Open tabs reload
+ * only when `version` changes: this is silent.
+ */
+export async function writeArtifactShare(
+  storeDir: string,
+  id: string,
+  target: string,
+  share: Omit<ArtifactShare, 'target'> | undefined,
+): Promise<ArtifactMeta> {
+  return withDatabase(storeDir, (db) => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = db.prepare('SELECT * FROM artifacts WHERE id = ?').get(id);
+      if (!row) throw new Error(`Unknown artifact id "${id}".`);
+
+      if (share) {
+        const { url, hash, expiresAt, sharedAt } = share;
+        db.prepare(UPSERT_SHARE).run({ artifactId: id, target, id: share.id, url, hash, expiresAt, sharedAt });
+      } else {
+        db.prepare('DELETE FROM shares WHERE artifact_id = ? AND target = ?').run(id, target);
+      }
+      const meta = readMeta(db, row);
+      db.exec('COMMIT');
+
+      return meta;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  });
 }
 
 async function writeFileAtomic(path: string, content: string): Promise<void> {
@@ -207,26 +490,30 @@ export async function publishArtifact(storeDir: string, request: PublishRequest)
   const title = request.title?.trim() || existing?.title || inferTitle(source, extension, sourcePath);
   const id = existing?.id ?? `${slugify(title)}-${randomBytes(2).toString('hex')}`;
 
-  const meta: ArtifactMeta = {
-    id,
-    title,
-    source: sourcePath,
-    cwd: request.cwd,
-    sessionId: request.sessionId ?? existing?.sessionId,
-    createdAt: existing?.createdAt ?? now,
-    updatedAt: now,
-    version: (existing?.version ?? 0) + 1,
-  };
-
   const dir = artifactDir(storeDir, id);
   await mkdir(dir, { recursive: true });
 
-  const sourceCopy = storedSourcePath(storeDir, meta);
+  const sourceCopy = storedSourcePath(storeDir, { id, source: sourcePath });
   if (sourceCopy !== sourcePath) await copyFile(sourcePath, sourceCopy);
 
-  // meta.json is written last: the live-reload watcher treats its change as "new version ready".
+  // The page is written before the row: live reload treats a version change as "new page ready".
   await writeFileAtomic(pagePath(storeDir, id), renderPage(source, extension, title));
-  await writeFileAtomic(join(dir, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`);
+
+  // The statement bumps the version itself, so concurrent publishes from two sessions both count.
+  const meta = withDatabase(storeDir, (db) => {
+    const row = db
+      .prepare(
+        `INSERT INTO artifacts (id, title, source, cwd, session_id, created_at, updated_at, version)
+        VALUES (:id, :title, :source, :cwd, :sessionId, :now, :now, 1)
+        ON CONFLICT (id) DO UPDATE SET title = excluded.title, source = excluded.source, cwd = excluded.cwd,
+          session_id = coalesce(excluded.session_id, session_id), updated_at = excluded.updated_at,
+          version = version + 1
+        RETURNING *`,
+      )
+      .get({ id, title, source: sourcePath, cwd: request.cwd, sessionId: request.sessionId ?? null, now })!;
+
+    return readMeta(db, row);
+  });
 
   return { meta, created: existing === undefined, pagePath: pagePath(storeDir, id) };
 }

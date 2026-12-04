@@ -1,0 +1,25 @@
+# Template of a share target's wrangler.toml, kept in ~/.pi/agent/artifacts/targets/<target>/
+# (setup: dotfiles/pi/README.md, "Sharing artifacts"). Deploy with `npx wrangler deploy -c <file>`.
+# The upload token is the Worker secret SHARE_TOKEN: `npx wrangler secret put SHARE_TOKEN -c <file>`.
+name = "pi-artifact-share-<target>"
+# Absolute path of worker/worker.ts in the waxcraft checkout.
+main = "/absolute/path/to/waxcraft/dotfiles/pi/.pi/agent/extensions/artifacts/worker/worker.ts"
+compatibility_date = "2026-11-01"
+
+# Served at https://pi-artifact-share-<target>.<account>.workers.dev; may be false with a custom domain.
+workers_dev = true
+# Per-version preview hostnames would serve the same shares; one public address is enough.
+preview_urls = false
+
+# Optional custom domain, a top-level key: keep it above the tables below. Zone on Cloudflare:
+# routes = [{ pattern = "share.example.com", custom_domain = true }]
+# DNS hosted elsewhere, through Cloudflare for SaaS (custom hostname on a zone on Cloudflare):
+# routes = [{ pattern = "share.example.com/*", zone_name = "zone-on-cloudflare.example" }]
+
+# No id: the first deploy creates the namespace and writes its id into this file.
+[[kv_namespaces]]
+binding = "ARTIFACTS"
+
+# Optional: where `/` redirects (302); without it, `/` is a 404.
+# [vars]
+# ROOT_REDIRECT = "https://example.com"

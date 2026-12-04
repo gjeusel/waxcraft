@@ -21,16 +21,20 @@ const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"
 </svg>
 `;
 
+/** Self-contained favicon href for pages served without the local `/favicon.svg` route. */
+export const FAVICON_DATA_URI = `data:image/svg+xml,${encodeURIComponent(FAVICON_SVG)}`;
+
 /** Adds the artifacts favicon to a page that does not declare its own icon. */
-export function injectFavicon(html: string): string {
+export function injectFavicon(html: string, href = FAVICON_PATH): string {
   if (/<link\b[^>]*\brel\s*=\s*["']?[^"'>]*\bicon\b/i.test(html)) return html;
 
+  const link = `<link rel="icon" type="image/svg+xml" href="${href}">`;
   const headStart = /<head\b[^>]*>/i.exec(html);
-  if (!headStart) return `${FAVICON_LINK}\n${html}`;
+  if (!headStart) return `${link}\n${html}`;
 
   const insertAt = headStart.index + headStart[0].length;
 
-  return `${html.slice(0, insertAt)}\n${FAVICON_LINK}${html.slice(insertAt)}`;
+  return `${html.slice(0, insertAt)}\n${link}${html.slice(insertAt)}`;
 }
 
 /**
@@ -129,7 +133,7 @@ export function createArtifactServer(storeDir: string): Server {
           return;
         }
 
-        // meta.json is written last on publish: a page newer than its version reloads once more.
+        // A publish writes the page before bumping the version: a newer page reloads once more.
         const html = await readFile(pagePath(storeDir, id), 'utf8');
         response
           .writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })

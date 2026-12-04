@@ -16,8 +16,9 @@ same source file.
    theme and highlighted code. Use HTML (`.html`) for anything visual or interactive. For
    architecture, sequence, or data-flow diagrams, follow the `archify` skill and publish its output.
 2. **Find the design system.** Look for design tokens in the project (theme files, Tailwind config,
-   CSS variables, `AGENTS.md`). Use them when present: the user's prompt outranks the project's design
-   system, and both outrank your own choices.
+   CSS variables, `AGENTS.md`). When an installed skill provides a design system that applies to the
+   project (for instance its organisation's), load it and use its tokens and assets verbatim. Use
+   them when present: the user's prompt outranks the design system, and both outrank your own choices.
 3. **Write the source** under the scratch directory named in the `publish_artifact` guidelines, with a
    descriptive filename, unless the user names a location.
 4. **Publish** with `publish_artifact`, then give the user the URL. The page opens in their browser on

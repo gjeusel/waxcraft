@@ -275,10 +275,150 @@ built-in Claude Code tool hosting pages on claude.ai. The `publish_artifact` too
 updates the page in place and open tabs live-reload. The server lives in whichever Pi session binds
 the port first; later sessions reuse it, and a new one takes over when that session exits.
 
-The first publish opens the browser (`PI_ARTIFACT_AUTO_OPEN=0` disables this), `Ctrl+]` reopens the
-session's latest artifact (so `keybindings.json` unbinds the editor's `jumpForward`), and
-`/artifacts` lists artifacts to open, copy, or attach to the session. The bundled `artifact-design`
-skill carries the page-building guidance.
+Each artifact directory keeps the rendered page and a copy of its source. The metadata (title, source,
+cwd, session, version, shares) lives in one SQLite database, `~/.pi/agent/artifacts/artifacts.db`
+(`node:sqlite`, WAL), shared by every Pi session. The `meta.json` files of the earlier layout are
+imported into it, then deleted, whenever a session opens the store; a malformed one is left in place.
+
+The first publish opens the browser (`PI_ARTIFACT_AUTO_OPEN=0` disables this), and `Ctrl+]` reopens
+the session's latest artifact (so `keybindings.json` unbinds the editor's `jumpForward`). The bundled
+`artifact-design` skill carries the page-building guidance.
+
+| Command                                             | Effect                                                         |
+| --------------------------------------------------- | -------------------------------------------------------------- |
+| `/artifacts`                                        | Pick an artifact to open, copy, attach to the session, or push |
+| `/artifacts list [here]`                            | Table of artifacts, most recent first; `here`: this cwd only   |
+| `/artifacts push [artifact_id] [target] [lifetime]` | Share publicly (default: the session's latest artifact)        |
+
+The output of `list` and `push` stays in the transcript but is not sent to the model.
+
+#### Sharing artifacts
+
+A push uploads an artifact's rendered page (without the live-reload script, favicon inlined) to a
+share **target**: a Cloudflare Worker backed by KV, `artifacts/worker/`, deployed once per target
+(for instance a personal one and a work one). The page gets an unlisted `<target url>/<id>/`: anyone
+with the link can read it, nothing lists shares, and pages are served `noindex`. An artifact can be
+shared on several targets, each with its own link and expiry. Pushing is always explicit: a local
+republish never updates a public page until you push again.
+
+Everything is configured in the store folder, beside the pages; nothing about a target lives in this
+repository:
+
+```
+~/.pi/agent/artifacts/
+├── config.json               targets and defaults, no secret
+└── targets/<name>/
+    ├── wrangler.toml         used by the setup steps only, never read by Pi
+    ├── token                 the Worker's upload token, chmod 600
+    ├── favicon.svg           optional: inlined into pushed pages instead of Pi's
+    └── not-found.html        optional: the Worker's 404 page, uploaded by the setup steps
+```
+
+```json
+{
+  "lifetime": "30d",
+  "hosts": { "gitlab.com": "work", "github.com": "perso" },
+  "targets": {
+    "perso": { "url": "https://pi-artifact-share-perso.example.workers.dev" },
+    "work": { "url": "https://share.example.com", "lifetime": "90d" }
+  }
+}
+```
+
+`targets` is required to push; target names use lowercase letters, digits and hyphens, and cannot look
+like a lifetime. The default lifetime is the target's `lifetime`, else the top-level `lifetime`, else
+`30d`. Pi reads the file at each push, so edits apply without a restart; local publishing needs none
+of it.
+
+A push uses, in order: the target named; else the artifact's active share (asking which when it has
+several); else the target that `hosts` maps to the hostname of the `origin` remote of the artifact's
+cwd; else the user's pick. With a single target configured, that target is used. Without a UI, a push
+that must ask fails and lists the targets.
+
+##### Using it
+
+`/artifacts push [artifact_id] [target] [lifetime]` (`publish` is an alias) takes its words in any
+order, told apart by shape; `on` and `for` are ignored, as in `/artifacts push on perso for 7d`. It
+pushes the session's latest artifact unless named, prints the target, the public link, the link pinned
+to this version, and the expiry, and copies the public link. The picker's **Push to public link**
+does the same after asking for a lifetime. The agent can also push: `publish_artifact` takes
+`share: "default" | "<n>d" | "<n>h" | "<n>m" | "never"`, and `share_target` when the user names one.
+Pushing again, even unchanged content, sets a new lifetime for that share. `/artifacts list` shows
+each active share under its artifact, with its target and whether the page changed since the push;
+the picker offers **Copy public link** and **Stop sharing**, which deletes every version on that
+target, asking which share when there are several.
+
+URLs: `/<id>/` always serves the latest pushed version; `/<id>/<hash>/` pins one version (the first 16
+hex characters of its SHA-256), valid until it expires even after newer pushes. KV is eventually
+consistent: an update can take up to about 60 s to show everywhere. A share whose target left
+`config.json` stays listed, but pushing or unsharing it fails until the target is back.
+
+##### Setting up a target
+
+Written to be followed by an agent on a new machine or Cloudflare account. With `<name>` the target
+name, set `store=~/.pi/agent/artifacts` and `dir=$store/targets/<name>`; every wrangler command takes
+`-c "$dir/wrangler.toml"` and runs from any directory. Never write a target's token, account or
+domain into this repository.
+
+1. **Folder:** `mkdir -p "$dir"`. If `$dir/wrangler.toml` already exists with an `id` under
+   `[[kv_namespaces]]`, keep it: a new namespace would orphan the existing shares.
+2. **Config:** copy `artifacts/worker/wrangler.example.toml` to `$dir/wrangler.toml`, then set `name`
+   to `pi-artifact-share-<name>` and `main` to the absolute path of `artifacts/worker/worker.ts` in
+   this checkout. Optionally uncomment `[vars] ROOT_REDIRECT` to redirect `/`, and a `routes` line for
+   a custom domain (below).
+3. **Login:** `npx wrangler whoami`. When not logged in, ask the user to run `npx wrangler login`
+   themselves: it opens their browser.
+4. **Deploy:** `npx wrangler deploy -c "$dir/wrangler.toml"`. The first deploy creates the KV namespace
+   `<worker name>-artifacts`. When it does not write the `id` into the file, copy it from
+   `npx wrangler kv namespace list -c "$dir/wrangler.toml"` under `[[kv_namespaces]]`. If the deploy
+   fails on the missing id instead, run `npx wrangler kv namespace create ARTIFACTS -c
+   "$dir/wrangler.toml"`, add the printed `id`, and deploy again. Note the URL it prints.
+5. **Token:** generate one without printing it, and store it both as the Worker secret and in the
+   `token` file:
+
+   ```sh
+   token=$(openssl rand -hex 32)
+   printf %s "$token" | npx wrangler secret put SHARE_TOKEN -c "$dir/wrangler.toml"
+   (umask 077 && printf '%s\n' "$token" > "$dir/token") && chmod 600 "$dir/token"
+   unset token
+   ```
+
+6. **Not-found page (optional):** write `$dir/not-found.html`, then upload it; it is served, with
+   status 404, for unknown and expired shares:
+
+   ```sh
+   npx wrangler kv key put not-found --binding ARTIFACTS --path "$dir/not-found.html" --remote -c "$dir/wrangler.toml"
+   ```
+
+7. **Favicon (optional):** put an SVG at `$dir/favicon.svg`; pages pushed to this target that declare
+   no icon of their own get it instead of Pi's.
+8. **Configure Pi:** add `"<name>": { "url": "<deployed URL>" }` under `targets` in
+   `$store/config.json` (create it as in the example above), and optionally a `hosts` entry mapping
+   a git host to `<name>`.
+9. **Verify**, with `$url` the target's URL: `/robots.txt` answers 200, `/` answers 404 (302 with
+   `ROOT_REDIRECT`), and an upload without the token answers 401.
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' "$url/robots.txt"
+   curl -s -o /dev/null -w '%{http_code}\n' "$url/"
+   curl -s -o /dev/null -w '%{http_code}\n' -X PUT -d x "$url/$(printf '0%.0s' {1..32})/$(printf '0%.0s' {1..16})?ttl=60"
+   ```
+
+To rotate a token, repeat step 5; existing links keep working. After changing `worker.ts`, deploy
+every target again.
+
+**Custom domain.** When the domain's zone is on the Cloudflare account, set
+`routes = [{ pattern = "share.example.com", custom_domain = true }]` and deploy: Cloudflare creates
+the DNS record and certificate. When the domain's DNS is hosted elsewhere, go through Cloudflare for
+SaaS, with a zone on Cloudflare (`zone-on-cloudflare.example`) as the origin:
+
+1. In that zone, add a proxied `AAAA` record `share-origin` pointing to `100::`.
+2. Enable Cloudflare for SaaS on the zone (SSL/TLS, Custom Hostnames) and set the fallback origin to
+   `share-origin.zone-on-cloudflare.example`.
+3. Add the custom hostname `share.example.com` and complete its validation (the TXT records it lists).
+4. At the DNS host of `example.com`, add `CNAME share → share-origin.zone-on-cloudflare.example`.
+5. Set `routes = [{ pattern = "share.example.com/*", zone_name = "zone-on-cloudflare.example" }]`,
+   deploy, and use `https://share.example.com` as the target's `url`.
 
 Per-model default effort levels use Pi's native `modelThinkingLevels` setting in `settings.json`,
 keyed by exact `provider/modelId`; it applies at startup and on every model switch.
