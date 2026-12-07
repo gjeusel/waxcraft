@@ -460,6 +460,7 @@ export default function (pi: ExtensionAPI) {
     promptSnippet: 'Publish an HTML/Markdown page as a live local artifact',
     promptGuidelines: [
       `${TOOL_NAME}: Use when output is easier to see than read as terminal text (annotated diffs, charts, dashboards, side-by-side options, timelines, interactive controls) or when the user asks for an artifact or page. Read the artifact-design skill before building the page.`,
+      `${TOOL_NAME}: A request for an artifact, a page or a report goes through the artifact-design skill, even when it contains charts or a small graph. Use the archify skill only when the page is mainly one diagram or the user names it.`,
       `${TOOL_NAME}: Unless the user names a location, write the source under ${SCRATCH_DIR}/ (outside the project), then publish it. To revise, edit that same file and publish again: the URL stays the same.`,
       `${TOOL_NAME}: To update an artifact from another session, pass its artifact_id (from /artifacts or an attached artifact message) and edit the source file it names.`,
       `${TOOL_NAME}: Set share only when the user asks to share the page publicly; republishing never updates the public link by itself. Set share_target only when the user names a target.`,

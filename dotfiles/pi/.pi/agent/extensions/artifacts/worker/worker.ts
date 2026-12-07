@@ -75,9 +75,43 @@ const PAGE_HEADERS = {
   'x-content-type-options': 'nosniff',
 };
 
-const NOT_FOUND_PAGE =
-  '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Not found</title></head>' +
-  '<body><p>This shared page does not exist or has expired.</p></body></html>\n';
+/** Default not-found page: neutral and self-contained, since it is served on any target's domain. */
+const NOT_FOUND_PAGE = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page not found</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fafafa; --fg: #18181b; --muted: #71717a; --line: #e4e4e7; --dot: #d4d4d8; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0c0c0e; --fg: #f4f4f5; --muted: #a1a1aa; --line: #27272a; --dot: #3f3f46; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 32px; background: var(--bg);
+    color: var(--fg); font: 17px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  body::before { content: ""; position: fixed; inset: 0; background: radial-gradient(var(--dot) 1px, transparent 1px)
+    0 0 / 24px 24px; -webkit-mask-image: radial-gradient(ellipse 55% 55% at 50% 45%, #000, transparent 75%);
+    mask-image: radial-gradient(ellipse 55% 55% at 50% 45%, #000, transparent 75%); }
+  main { position: relative; max-width: 560px; text-align: center; }
+  .code { display: inline-block; margin: 0 0 28px; padding: 6px 14px; border: 1px solid var(--line);
+    border-radius: 999px; background: var(--bg); color: var(--muted);
+    font: 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.06em; text-transform: uppercase; }
+  h1 { margin: 0 0 16px; font-size: clamp(28px, 5vw, 40px); line-height: 1.12; letter-spacing: -0.03em;
+    font-weight: 600; text-wrap: balance; }
+  p { margin: 0; color: var(--muted); text-wrap: balance; }
+</style>
+</head>
+<body>
+<main>
+  <p class="code">404 · Not found</p>
+  <h1>This shared page does not exist or has expired.</h1>
+  <p>Ask the person who sent you this link for a new one.</p>
+</main>
+</body>
+</html>
+`;
 
 function hex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');

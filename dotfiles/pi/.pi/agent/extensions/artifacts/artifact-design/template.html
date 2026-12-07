@@ -1,0 +1,908 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Artifact title</title>
+<!--
+ARTIFACT TEMPLATE. Copy this file, then edit only:
+  - the head slot (a brand layer: font links and a <style> of variable overrides),
+  - the logo slot and the top bar label,
+  - everything between "EDIT BELOW" and "EDIT ABOVE" (page content and the page script).
+The shell (styles, the shell script, the TOC, menus, toasts) stays as it is.
+
+artifact (global)
+  .param({id, label, value, min, max, step, unit, format, type, options, into}) -> () => value
+      type 'range' (default, a ui-slider) | 'select' (a ui-select; options: [value] or
+      [[value, label]]) | 'toggle' (a ui-switch); format: value => text shown beside the slider
+      and in exports; into: element or selector, default the first [data-params]
+  .state                     {key: value} of every parameter and every [data-state] control
+  .on('change', state => {}) once per frame after any parameter or filter change
+  .set(key, value)           set a control as the user would
+  .chart(elOrId, state => echartsOption, {md: state => markdown}) -> {el, instance}
+  .spark(values, {w, h, type: 'bar'|'line', colors, tip: (i, j) => text, label}) -> '<svg>'
+      values: [n, ...] or [[a, b], ...] for several series
+  .link(href, text) -> escaped <a target="_blank" rel="noopener">     .esc(text) -> HTML-safe text
+  .css('accent') -> the current value of a theme variable (per-point chart colours)
+  .toast(message)    .markdown() -> the page as GitHub Markdown     .selectionMarkdown()
+  .onCopySelection = items => markdown   override what the selection bar copies
+Controls are UI SDK web components (https://ui-sdk.dev, loaded below) wrapped around real markup,
+so the page stays readable if the script cannot load. Write them exactly like this:
+  search    <ui-input data-state="q"><input type="search" aria-label="Search" placeholder="…"></ui-input>
+  select    <ui-select data-state="group" default-value="" placeholder="All groups">
+              <ui-select-trigger><button type="button" aria-label="Group"><ui-select-value></ui-select-value></button></ui-select-trigger>
+              <ui-select-content hidden><ui-select-item value="">All groups</ui-select-item></ui-select-content>
+            </ui-select>          (append more <ui-select-item value="…">Label</ui-select-item> from the script;
+                                   leave <ui-select-value> empty: the component writes the label)
+  pills     <ui-toggle-group multiple aria-label="Status" class="pills">
+              <ui-toggle data-state="flag" value="flag" default-pressed><button type="button">Flag</button></ui-toggle> …
+            </ui-toggle-group>    (each ui-toggle with data-state is one boolean filter)
+  switch    <label class="switch">Label <ui-switch data-state="key"><ui-switch-thumb></ui-switch-thumb></ui-switch></label>
+  collapsed <ui-collapsible class="more"><ui-collapsible-trigger><button type="button">Summary</button></ui-collapsible-trigger>
+              <ui-collapsible-panel hidden>…</ui-collapsible-panel></ui-collapsible>
+            (exported under a bold line with the button text; opens for print)
+  hint      <ui-tooltip><ui-tooltip-trigger><button type="button" class="hint">Months</button></ui-tooltip-trigger>
+              <ui-tooltip-content hidden>Months where consumption > production</ui-tooltip-content></ui-tooltip>
+            (a column definition in a <th>: exports as the button text only)
+  views     <ui-tabs default-value="a"><ui-tabs-list aria-label="View"><ui-tabs-tab value="a"><button type="button">A</button></ui-tabs-tab>…</ui-tabs-list>
+              <ui-tabs-panel value="a">…</ui-tabs-panel>…</ui-tabs>   (alternative views; every panel is exported)
+  The export menu, sliders, row and card checkboxes and toasts are built by the shell.
+Diagrams (flows, architectures) are drawn with archify at build time and embedded as static SVG:
+  node artifact-design/scripts/archify-embed.mjs <rendered.html> --prefix <id> --class page
+  prints <style>…</style><figure class="archify-embed ax-<id> page">…</figure>; paste it in a .card
+  with data-md listing the edges ("- A → B: label"), which Markdown uses instead of the figure.
+  The class "page" maps archify's colours onto this theme, so it follows the brand and dark mode:
+  database = accent (stores), backend = second accent (computed), external = light neutral
+  (sources), frontend = dark neutral (outputs). Keep a chart library for charts, not for boxes.
+Attributes
+  data-state="key"    on a ui-input, ui-select, ui-toggle or ui-switch: a filter, kept in the URL hash
+  data-select="label" on a <tr> or a .card: selectable (checkbox added); label unique on the page
+  data-md="text"      replaces the element in Markdown exports
+  data-export="skip"  leaves the element out of Markdown exports (on a <th>: its whole column)
+  data-params         container for artifact.param controls
+  hidden              filtered out: not shown, not exported
+Classes
+  .page-head .eyebrow .lead .metrics > .metric (b + span; b.accent | b.accent-2)
+  .card .cards (grid) .card.action (title + ol of steps) .note (method and caveats)
+  table (fixed layout when it has a <colgroup>): .num .clip .sub .nw    .badge (.accent | .accent-2)    .chart    .count
+  .toolbar (sticky) .pills .grow .btn .btn.primary .link .hint
+  .shift (before → after strip): .shift-side > .eyebrow + .chips > .chip(.accent | .accent-2) + .shift-result; .shift-arrow
+Theme: override these :root variables from the head slot: --bg-base --bg-raised --bg-card
+  --bg-card-grey --border-light --border-strong --ink-heading --ink-body --ink-secondary --ink-muted
+  --ink-faint --accent --accent-hover --accent-ink --accent-2 --accent-2-tint --accent-2-ink
+  --font-sans --font-mono --radius --content-max --popup-shadow. The UI SDK's --ui-* variables are
+  mapped onto them below: never set --ui-* in a brand layer. A light-only layer sets <html data-theme="light">.
+-->
+<script type="module" data-ui-sdk src="https://ui-sdk.dev/web@0.js"></script>
+<link rel="stylesheet" href="https://ui-sdk.dev/web@0.css" />
+<style>
+:root{--bg-base:#f8f8f7;--bg-raised:#f2f2f0;--bg-card:#fff;--bg-card-grey:#ebebe8;--border-light:#e6e6e2;--border-strong:#d2d2cd;
+--ink-heading:#18181b;--ink-body:#27272a;--ink-secondary:#4b4b53;--ink-muted:#6c6c75;--ink-faint:#a3a3ab;
+--accent:#3e5bd8;--accent-hover:#3450c4;--accent-ink:#fff;--accent-2:#e9b949;--accent-2-tint:rgba(233,185,73,.18);--accent-2-ink:#7a5710;
+--font-sans:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;--font-mono:ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace;
+--radius:8px;--content-max:1200px;--popup-shadow:0 1px 2px rgba(0,0,0,.05),0 8px 24px -8px rgba(0,0,0,.16);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg-base:#141416;--bg-raised:#1b1b1e;--bg-card:#1f1f23;--bg-card-grey:#28282d;
+--border-light:#2d2d33;--border-strong:#3d3d44;--ink-heading:#f4f4f5;--ink-body:#e2e2e6;--ink-secondary:#b6b6be;--ink-muted:#8e8e98;--ink-faint:#5f5f69;
+--accent:#7d97ff;--accent-hover:#95aaff;--accent-ink:#0d1020;--accent-2:#e3b55a;--accent-2-tint:rgba(227,181,90,.16);--accent-2-ink:#f0cd85;
+--popup-shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px -8px rgba(0,0,0,.6);color-scheme:dark}}
+/* UI SDK theme, derived from the variables above: a brand layer overrides those, never --ui-*.
+   web.css sits in the "ui-sdk" cascade layer, so every unlayered rule below wins over it. */
+:root{--ui-background:var(--bg-card);--ui-foreground:var(--ink-heading);--ui-muted:var(--bg-raised);--ui-muted-foreground:var(--ink-muted);
+--ui-border:var(--border-light);--ui-input:var(--border-strong);--ui-primary:var(--accent);--ui-primary-foreground:var(--accent-ink);
+--ui-ring:color-mix(in srgb,var(--accent) 28%,transparent);--ui-ring-border:var(--accent);--ui-shadow:var(--popup-shadow);
+--ui-radius:var(--radius);--ui-font-sans:var(--font-sans);--ui-font-mono:var(--font-mono);--ui-font-size:14px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg-base);color:var(--ink-body);font:400 15px/1.45 var(--font-sans);letter-spacing:-.01em;-webkit-font-smoothing:antialiased}
+b,strong{font-weight:500}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline;text-underline-offset:3px}
+code{font:400 .87em var(--font-mono);color:var(--ink-heading);background:none;padding:0}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}[tabindex="-1"]:focus{outline:none}
+[hidden]{display:none!important}
+.wrap,main{max-width:var(--content-max);margin:0 auto;padding:0 32px}
+.eyebrow{font:400 13px/1.4 var(--font-mono);letter-spacing:.02em;text-transform:uppercase;color:var(--ink-muted)}
+.grow{flex:1}
+.topbar{position:sticky;top:0;z-index:20;background:var(--bg-base);border-bottom:1px solid var(--border-light)}
+.topbar .wrap{display:flex;align-items:center;gap:16px;height:52px}
+.logo{display:flex;align-items:center}.logo:empty{display:none}.logo svg,.logo img{display:block;height:22px;width:auto}
+h1{font-weight:500;font-size:30px;line-height:1.2;letter-spacing:-.02em;color:var(--ink-heading);margin:12px 0 8px;text-wrap:balance}
+h2{font-weight:500;font-size:23px;line-height:1.25;letter-spacing:-.02em;color:var(--ink-heading);margin:0 0 16px;scroll-margin-top:72px}
+h3{font-weight:500;font-size:18px;line-height:1.3;letter-spacing:-.015em;color:var(--ink-heading);margin:24px 0 10px}
+p{margin:0 0 12px}
+.page-head{padding:48px 0 0}
+.lead{font-size:17px;line-height:1.5;color:var(--ink-secondary);text-wrap:pretty}
+.metrics{display:flex;flex-wrap:wrap;justify-content:center;text-align:center;gap:24px 72px;border-top:1px solid var(--border-light);margin-top:32px;padding-top:24px}
+.metric b{display:block;font:400 40px/1 var(--font-mono);letter-spacing:-.02em;color:var(--ink-heading)}
+.metric b.accent{color:var(--accent)}.metric b.accent-2{color:var(--accent-2-ink)}
+.metric span{display:block;margin-top:10px;color:var(--ink-muted)}
+main>section{padding-top:48px}
+.card{position:relative;background:var(--bg-card);border:1px solid var(--border-light);border-radius:var(--radius);padding:28px 32px}
+.card>:first-child{margin-top:0}.card>:last-child{margin-bottom:0}.card p{color:var(--ink-secondary)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:20px}
+.action{display:grid;grid-template-columns:1fr 1.3fr;gap:40px}.action h3{font-size:23px;margin:8px 0}
+.action ol{margin:0;padding:0;list-style:none;counter-reset:step;display:grid;gap:12px}
+.action li{counter-increment:step;display:grid;grid-template-columns:36px 1fr}
+.action li::before{content:counter(step,decimal-leading-zero);font:400 13px/1.6 var(--font-mono);color:var(--ink-muted)}
+.badge{display:inline-block;font:400 12px/1 var(--font-mono);letter-spacing:.02em;padding:5px 10px;border-radius:999px;border:1px solid var(--border-light);background:var(--bg-raised);color:var(--ink-secondary);white-space:nowrap}
+.badge.accent{background:var(--accent);border-color:transparent;color:var(--accent-ink)}
+.badge.accent-2{background:var(--accent-2-tint);border-color:color-mix(in srgb,var(--accent-2) 32%,transparent);color:var(--accent-2-ink)}
+.shift{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px 32px;padding:20px 32px}
+.shift-side{display:grid;gap:10px;align-content:start}.shift-side .eyebrow{font-size:12px}
+.chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--ink-faint);font:400 13px var(--font-mono)}
+.chip{display:inline-flex;align-items:baseline;gap:6px;font:400 12.5px/1 var(--font-mono);padding:7px 12px;border-radius:999px;border:1px solid var(--border-strong);background:var(--bg-raised);color:var(--ink-heading);white-space:nowrap}
+.chip i{font-style:normal;opacity:.72}
+.chip.accent{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.chip.accent-2{background:var(--accent-2-tint);border-color:color-mix(in srgb,var(--accent-2) 55%,transparent);color:var(--accent-2-ink)}
+.shift-result{font:400 12.5px var(--font-mono);color:var(--ink-muted)}.shift-result b{font-weight:400;color:var(--ink-heading)}
+.shift-arrow{font-size:22px;line-height:1;color:var(--ink-faint)}
+button{font:500 14px/1 var(--font-sans);letter-spacing:-.01em;color:inherit;cursor:pointer}
+.btn,.pill,ui-toggle>button{height:auto;border-radius:999px;padding:8px 16px;border:1px solid var(--border-strong);background:transparent;color:var(--ink-heading);font:500 14px/1 var(--font-sans);transition:background .18s,color .18s,border-color .18s}
+.btn:hover{background:var(--bg-card-grey)}.btn[data-open]{background:var(--bg-card-grey)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}.btn.primary:hover{background:var(--accent-hover)}
+:is(.pill,ui-toggle>button){color:var(--ink-muted);border-color:var(--border-light);padding:7px 14px}:is(.pill,ui-toggle>button):hover{color:var(--ink-heading);background:transparent}
+:is(.pill,ui-toggle>button)[aria-pressed=true]{background:var(--ink-heading);border-color:var(--ink-heading);color:var(--bg-base)}
+.pills{display:inline-flex;flex-wrap:wrap;gap:8px}
+.switch{display:inline-flex;align-items:center;gap:10px;font:400 12px/1.35 var(--font-mono);letter-spacing:.02em;text-transform:uppercase;color:var(--ink-muted);cursor:pointer}
+.link{background:none;border:0;padding:0;font:inherit;color:var(--accent)}.link:hover{text-decoration:underline;text-underline-offset:3px}
+ui-input>input,[data-slot=select-trigger]{height:34px;font:400 14px var(--font-sans);color:var(--ink-body);background:var(--bg-card);border:1px solid var(--border-strong);border-radius:var(--radius);padding:0 12px}
+ui-input>input{width:auto}ui-input>input::placeholder{color:var(--ink-faint)}ui-input>input:focus-visible{border-color:var(--accent);outline-offset:0}
+[data-slot=select-trigger]{min-width:0;gap:10px}[data-slot=select-trigger]::after{--ui-icon-size:14px}
+:is([data-slot=menu-content],[data-slot=select-content]){padding:6px;border:1px solid var(--border-light);border-radius:var(--radius);background:var(--bg-card);color:var(--ink-body);font:400 14px var(--font-sans)}
+[data-slot=menu-content]{min-width:200px}
+:is([data-slot=menu-item],[data-slot=select-item]){min-height:0;padding:9px 12px;border-radius:6px;cursor:pointer}
+:is([data-slot=menu-item],[data-slot=select-item])[data-highlighted]{background:var(--bg-raised);color:var(--ink-heading)}
+:is([data-slot=menu-item],[data-slot=select-item]):focus-visible{outline-offset:-2px}
+[data-slot=select-item][data-selected]{color:var(--ink-heading)}[data-slot=select-item-indicator]{color:var(--accent)}
+[data-slot=tooltip-content]{max-width:280px;padding:6px 10px;border-radius:6px;background:var(--ink-heading);color:var(--bg-base);font:400 12px/1.4 var(--font-sans);letter-spacing:0;text-transform:none;white-space:normal;text-align:left}
+.hint{height:auto;padding:0;border:0;background:none;font:inherit;letter-spacing:inherit;color:inherit;cursor:help;text-decoration:underline dotted;text-underline-offset:3px}.hint:hover{background:none;color:var(--ink-heading)}
+[data-slot=checkbox]{width:15px;height:15px;border-color:var(--border-strong);border-radius:4px;vertical-align:middle}
+[data-slot=checkbox]:is([data-checked],[data-indeterminate]){border-color:var(--accent);background:var(--accent);color:var(--accent-ink)}
+[data-slot=switch]{border-color:var(--border-strong);background:var(--bg-card-grey)}[data-slot=switch][data-checked]{border-color:var(--accent);background:var(--accent)}
+[data-slot=switch-thumb]{background:var(--ink-muted)}[data-slot=switch-thumb][data-checked]{background:var(--accent-ink)}
+[data-slot=slider]{width:180px;min-width:0}[data-slot=slider-track]{background:var(--bg-card-grey)}[data-slot=slider-indicator]{background:var(--accent)}
+[data-slot=slider-thumb]{border-color:var(--accent);background:var(--bg-card);cursor:grab}
+ui-collapsible{display:block;margin:24px 0}
+[data-slot=collapsible-trigger]{min-height:0;gap:6px;padding:0;font:400 13px/1.4 var(--font-mono);letter-spacing:.02em;text-transform:uppercase;color:var(--ink-muted)}
+[data-slot=collapsible-trigger]:hover{color:var(--ink-heading)}[data-slot=collapsible-trigger]::after{--ui-icon-size:14px;color:inherit}
+ui-collapsible-panel{display:block;color:inherit;font-size:inherit}ui-collapsible-panel>:first-child{margin-top:16px}
+[data-slot=toast-region]{bottom:8px}body.has-selection [data-slot=toast-region]{bottom:64px}
+[data-slot=toast]{align-self:center;width:fit-content;padding:10px 18px;border:0;border-radius:999px;background:var(--ink-heading);color:var(--bg-base);font:400 14px var(--font-sans)}
+[data-slot=toast-title]{font-weight:400;font-size:14px}
+.toolbar{position:sticky;top:53px;z-index:10;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--bg-base);border-bottom:1px solid var(--border-light);padding:12px 0;margin-bottom:16px}
+.count{font:400 13px var(--font-mono);color:var(--ink-muted);margin-left:8px}
+.reset{font-size:13px;margin-left:4px}
+[data-params]{display:flex;flex-wrap:wrap;align-items:center;gap:12px 40px;margin-bottom:16px}
+.param{display:flex;align-items:center;gap:12px}
+.param-label{font:400 12px/1.35 var(--font-mono);letter-spacing:.02em;text-transform:uppercase;color:var(--ink-muted);max-width:230px}
+.param-value{font:400 13px var(--font-mono);color:var(--ink-heading);min-width:64px}
+main table{width:100%;border-collapse:separate;border-spacing:0;background:var(--bg-card);border:1px solid var(--border-light);border-radius:var(--radius);overflow:hidden;font-size:14px}
+main table:has(colgroup){table-layout:fixed}
+th{font:400 11.5px/1.3 var(--font-mono);letter-spacing:.02em;color:var(--ink-muted);text-align:left;background:var(--bg-raised);padding:9px 10px;border-bottom:1px solid var(--border-light);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+td{padding:7px 10px;border-bottom:1px solid var(--border-light);vertical-align:middle}
+tbody tr:last-child td{border-bottom:0}tbody tr:hover td{background:var(--bg-raised)}
+tr.is-selected td{background:color-mix(in srgb,var(--accent) 7%,var(--bg-card))}
+.num{text-align:right;font-family:var(--font-mono);font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}th.num{font-size:11.5px}
+.clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.clip .sub{overflow:hidden;text-overflow:ellipsis}.nw{white-space:nowrap}
+.sub{display:block;font-size:12px;color:var(--ink-muted)}
+col.sel{width:36px}th.sel,td.sel{padding-right:0;text-overflow:clip}
+.spark{display:block}
+.selectable{cursor:pointer;transition:border-color .18s}.selectable:hover{border-color:var(--border-strong)}.selectable.is-selected{border-color:var(--accent)}
+.sel-box{position:absolute;top:14px;right:14px}
+.note{border-top:1px solid var(--border-light);margin-top:64px;padding:24px 0 48px;font:400 12px/1.6 var(--font-mono);color:var(--ink-muted)}.note p{margin:0 0 6px}
+/* Embedded archify figures (scripts/archify-embed.mjs --class page) take the page's theme. */
+.archify-embed.page{--text:var(--ink-heading);--text-muted:var(--ink-secondary);--text-dim:var(--ink-muted);--text-faint:var(--ink-muted);
+--mask:var(--bg-card);--panel:var(--bg-card);--panel-border:var(--border-light);--lane-fill:var(--bg-base);--lane-stroke:var(--border-light);
+--arrow:var(--ink-muted);--arrow-emphasis:var(--accent);
+--database-fill:color-mix(in srgb,var(--accent) 8%,var(--bg-card));--database-stroke:var(--accent);
+--backend-fill:var(--accent-2-tint);--backend-stroke:var(--accent-2-ink);
+--external-fill:var(--bg-raised);--external-stroke:var(--ink-faint);
+--frontend-fill:var(--bg-card-grey);--frontend-stroke:var(--ink-secondary);
+--cloud-fill:var(--bg-raised);--cloud-stroke:var(--border-strong);--messagebus-fill:var(--bg-raised);--messagebus-stroke:var(--ink-muted);
+--security-fill:var(--bg-card);--security-stroke:var(--ink-secondary)}
+.archify-embed.page>svg{font-family:var(--font-mono)}
+.archify-embed.page text[data-node-label],.archify-embed.page text.t-primary{font-family:var(--font-sans);font-weight:500;letter-spacing:-.01em}
+.archify-embed.page text[font-weight="600"]{font-weight:500}
+.archify-embed.page [data-node-id]>rect:not(.c-mask){filter:none}
+.archify-embed.page .c-lane{stroke-dasharray:none}
+.chart{position:relative;width:100%;height:320px}
+.chart-fallback{margin:0;height:100%;overflow:auto;padding:16px;font:400 12px/1.5 var(--font-mono);color:var(--ink-secondary);background:var(--bg-raised);border-radius:var(--radius);white-space:pre}
+.toc{position:fixed;top:120px;z-index:5;max-height:calc(100vh - 160px);overflow:auto}
+.toc ol{list-style:none;margin:0;padding:0;border-left:1px solid var(--border-light)}
+.toc a{display:block;margin-left:-1px;padding:4px 0 4px 12px;border-left:1px solid transparent;font-size:12.5px;line-height:1.35;color:var(--ink-faint);transition:color .18s}
+.toc:hover a,.toc:focus-within a{color:var(--ink-secondary)}.toc a:hover{color:var(--ink-heading);text-decoration:none}
+.toc a[aria-current]{color:var(--ink-heading);border-left-color:var(--accent)}
+.selbar{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:30;display:flex;align-items:center;gap:10px;background:var(--bg-card);border:1px solid var(--border-strong);border-radius:999px;padding:9px 20px;font-size:14px;white-space:nowrap}
+.selbar .n{font:400 13px var(--font-mono);color:var(--ink-heading)}.selbar .dot{color:var(--ink-faint)}
+body.has-selection main{padding-bottom:64px}
+@media (max-width:760px){.wrap,main{padding:0 20px}.action{grid-template-columns:1fr;gap:20px}.metrics{gap:24px 40px}
+.shift{grid-template-columns:1fr;padding:20px}.shift-arrow{rotate:90deg;justify-self:start}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media print{
+.topbar,.toc,.selbar,.toolbar,[data-params],.reset,ui-menu,ui-toast-region,ui-tooltip-content,.sel-box,.sel>*{display:none!important}
+ui-collapsible-panel[hidden]{display:block!important}[data-slot=collapsible-trigger]{color:var(--ink-heading)}[data-slot=collapsible-trigger]::after{display:none}
+.hint{text-decoration:none}
+main table:has(colgroup){table-layout:auto}col{width:auto!important}.clip{white-space:normal}th.sel,td.sel{padding:0}
+.chart{height:auto!important}.chart>div{width:100%!important;height:auto!important}.chart svg{position:static!important;display:block;width:100%;height:auto}
+main{max-width:none;padding:0}main>section{padding-top:24px}body{background:none}
+tr,.card,.metric,.chart,.archify-embed{break-inside:avoid}.archify-embed>svg{width:100%!important;height:auto!important}thead{display:table-header-group}h2,h3{break-after:avoid}tbody tr:hover td{background:none}
+}
+</style>
+<!-- slot: head -->
+</head>
+<body>
+<div class="topbar"><div class="wrap">
+  <span class="logo" data-slot="logo"></span>
+  <span class="eyebrow">Top bar label · project or domain</span>
+  <span class="grow"></span>
+  <ui-menu id="export">
+    <ui-menu-trigger><button class="btn" type="button">Export</button></ui-menu-trigger>
+    <ui-menu-content hidden align="end" side-offset="6" aria-label="Export">
+      <ui-menu-item value="copy-md">Copy as Markdown</ui-menu-item>
+      <ui-menu-item value="download-md">Download .md</ui-menu-item>
+      <ui-menu-item value="download-html">Download .html</ui-menu-item>
+      <ui-menu-item value="print">Print / PDF</ui-menu-item>
+    </ui-menu-content>
+  </ui-menu>
+</div></div>
+<main>
+<!-- ================= EDIT BELOW: page content ================= -->
+<header class="page-head">
+  <div class="eyebrow">Eyebrow · scope and period, e.g. Audit · Jan → Jun</div>
+  <h1>The conclusion in one line, as the title</h1>
+  <p class="lead">One paragraph that says what was checked, what was found and what to do. Link the evidence inline, like <a href="https://example.com">a reference record</a>, and keep it under four lines.</p>
+  <div class="metrics" id="metrics"><!-- up to four; filled by the page script below --></div>
+</header>
+
+<section>
+  <h2 id="action">What to do</h2>
+  <div class="card action">
+    <div><div class="eyebrow">Action card · the decision</div><h3>A short title for the fix</h3>
+      <p>One or two sentences of context. The numbered steps on the right are the plan.</p></div>
+    <ol>
+      <li><span>First step, with <code>inline code</code> when it names a field or a command.</span></li>
+      <li><span>Second step. Steps number themselves; keep each to one line or two.</span></li>
+      <li><span>Third step → the outcome it produces.</span></li>
+    </ol>
+  </div>
+</section>
+
+<section>
+  <h2 id="shift">Before → after</h2>
+  <!-- A change of structure in one glance: chips in the accent for what changes, in the second accent for what is added. -->
+  <div class="card shift" data-md="- Before: `field` / `old` → `result` = `a`&#10;- After: `field` / `new` + `added` → `result` = `b`">
+    <div class="shift-side"><div class="eyebrow">Before</div>
+      <div class="chips"><span class="chip">field <i>old</i></span></div>
+      <div class="shift-result">result = <b>a</b></div></div>
+    <div class="shift-arrow" aria-hidden="true">→</div>
+    <div class="shift-side"><div class="eyebrow">After</div>
+      <div class="chips"><span class="chip accent">field <i>new</i></span>+<span class="chip accent-2">added <i>kind</i></span></div>
+      <div class="shift-result">result = <b>b</b></div></div>
+  </div>
+</section>
+
+<section>
+  <h2 id="data">Data table</h2>
+  <div class="toolbar">
+    <ui-input data-state="q"><input type="search" aria-label="Search" placeholder="Search rows…" size="20"></ui-input>
+    <ui-select data-state="group" default-value="" placeholder="All groups">
+      <ui-select-trigger><button type="button" aria-label="Group"><ui-select-value></ui-select-value></button></ui-select-trigger>
+      <ui-select-content hidden><ui-select-item value="">All groups</ui-select-item></ui-select-content>
+    </ui-select>
+    <div class="pills" role="group" aria-label="Status">
+      <ui-toggle data-state="flag" default-pressed><button type="button">Flag</button></ui-toggle>
+      <ui-toggle data-state="check" default-pressed><button type="button">Check</button></ui-toggle>
+      <ui-toggle data-state="ok"><button type="button">OK</button></ui-toggle>
+    </div>
+    <span class="count" id="count"></span><span class="grow"></span>
+  </div>
+  <table>
+    <colgroup><col style="width:90px"><col><col style="width:140px"><col style="width:110px"><col style="width:90px"><col style="width:100px"></colgroup>
+    <thead><tr><th>Status</th><th>Row (unique label)</th><th>Group</th><th class="num">Value</th>
+      <th class="num"><ui-tooltip><ui-tooltip-trigger><button type="button" class="hint">Share</button></ui-tooltip-trigger><ui-tooltip-content hidden>A column definition: value over the total, in percent</ui-tooltip-content></ui-tooltip></th>
+      <th data-export="skip">Trend</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <ui-collapsible>
+    <ui-collapsible-trigger><button type="button">Collapsible detail · closed by default, still exported</button></ui-collapsible-trigger>
+    <ui-collapsible-panel hidden>
+      <p>Secondary tables, raw numbers or long explanations go here. Markdown exports it under a bold line with the trigger text.</p>
+    </ui-collapsible-panel>
+  </ui-collapsible>
+</section>
+
+<section>
+  <h2 id="chart">Chart driven by a parameter</h2>
+  <div data-params></div>
+  <ui-tabs default-value="chart">
+    <ui-tabs-list aria-label="View">
+      <ui-tabs-tab value="chart"><button type="button">Chart</button></ui-tabs-tab>
+      <ui-tabs-tab value="method"><button type="button">How it is read</button></ui-tabs-tab>
+    </ui-tabs-list>
+    <ui-tabs-panel value="chart"><div class="card"><div id="chart-value" class="chart" aria-label="Value per row"></div></div></ui-tabs-panel>
+    <ui-tabs-panel value="method" hidden><p>Alternative views of one thing go in tabs; every panel is exported, under a bold line with its tab.</p></ui-tabs-panel>
+  </ui-tabs>
+</section>
+
+<section>
+  <h2 id="options">Options to decide</h2>
+  <p>Cards with <code>data-select</code> become selectable; the selection bar copies the chosen ones back to the agent.</p>
+  <div class="cards">
+    <div class="card" data-select="Option A" data-md="keep as is, no cost."><div class="eyebrow">01 — Option</div><h3>Keep as is</h3><p>What it means, what it costs, who it affects.</p></div>
+    <div class="card" data-select="Option B"><div class="eyebrow">02 — Option</div><h3>Fix the source</h3><p>The recommended path, in one or two sentences.</p></div>
+    <div class="card" data-select="Option C"><div class="eyebrow">03 — Option</div><h3>Defer</h3><p>The risk of waiting, quantified.</p></div>
+  </div>
+</section>
+
+<footer class="note">
+  <p>Method: where the data comes from, the query or source, and the period.</p>
+  <p>Caveats: what is approximated or left out. This footer is exported as plain text.</p>
+</footer>
+<!-- ================= EDIT ABOVE (the page script is at the bottom) ================= -->
+</main>
+<nav class="toc" aria-label="On this page" hidden></nav>
+<div class="selbar" role="region" aria-label="Selection" hidden>
+  <span class="n"></span><span class="dot">·</span>
+  <button class="link" type="button" data-action="copy-selection">Copy as Markdown</button><span class="dot">·</span>
+  <button class="link" type="button" data-action="clear-selection">Clear</button>
+</div>
+<ui-toast-region side="bottom" align="center" aria-label="Notifications"><template><ui-toast><ui-toast-title></ui-toast-title></ui-toast></template></ui-toast-region>
+<!-- ================= SHELL SCRIPT: leave alone ================= -->
+<script>
+(() => {
+  'use strict';
+  const ECHARTS_URL = 'https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js';
+  // Captured before any page code runs, so "Download .html" saves the source, not the rendered DOM.
+  const SOURCE = document.documentElement.outerHTML, SHELL = document.currentScript;
+  const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const main = $('main'), toc = $('.toc'), selbar = $('.selbar');
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+  const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue('--' + n).trim();
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  // UI SDK entry points sit beside the web@… loader the head tag names.
+  const UI_SDK = ($('script[data-ui-sdk]')?.src || '').replace(/\.js$/, '');
+  const shown = el => {
+    for (let n = el; n && n !== document.body; n = n.parentElement) if (n.hidden || getComputedStyle(n).display === 'none') return false;
+    return true;
+  };
+
+  // <ui-toast-region> renders the queue; without UI SDK the message is dropped, nothing throws.
+  let toastApi;
+  function toast(msg) {
+    toastApi ||= import(UI_SDK + '/toast.js').then(m => m.toast, () => null);
+    toastApi.then(t => t?.(msg, {duration: 1800}));
+  }
+  async function copy(text, msg) {
+    try { await navigator.clipboard.writeText(text); } catch {
+      const ta = Object.assign(document.createElement('textarea'), {value: text});
+      ta.style.cssText = 'position:fixed;opacity:0';
+      document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove();
+    }
+    toast(msg);
+  }
+  function download(ext, text, type) {
+    const slug = (($('main h1')?.textContent || document.title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'artifact');
+    const a = Object.assign(document.createElement('a'), {href: URL.createObjectURL(new Blob([text], {type})), download: slug + ext});
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  function source() {
+    // Scripts after the shell (the page script) are not in SOURCE yet; they are unchanged by running.
+    let tail = '';
+    for (let n = SHELL.nextSibling; n; n = n.nextSibling) {
+      if (n.nodeType === 1 && n.tagName === 'SCRIPT') tail += n.outerHTML;
+      else if (n.nodeType === 8) tail += `<!--${n.data}-->`;
+      else if (n.nodeType === 3) tail += n.nodeValue;
+    }
+    const i = SOURCE.lastIndexOf('</body>');
+    return '<!doctype html>\n' + SOURCE.slice(0, i) + tail + SOURCE.slice(i);
+  }
+
+  // ---- state: parameters and [data-state] filters, mirrored in location.hash ----
+  // The shell owns the state: it reads defaults from attributes, writes values to the components'
+  // properties (which survive their upgrade and fire no event) and hears users through their events.
+  const state = {}, controls = new Map(), listeners = [], hash = new URLSearchParams(location.hash.slice(1));
+  const KIND = {'UI-TOGGLE': 'toggle', 'UI-SWITCH': 'toggle', 'UI-SLIDER': 'number', 'UI-SELECT': 'select', 'UI-INPUT': 'text'};
+  const field = el => $('input', el);
+  function defaultOf(c) {
+    const el = c.el;
+    if (c.kind === 'toggle') return el.hasAttribute(el.tagName === 'UI-SWITCH' ? 'default-checked' : 'default-pressed');
+    if (c.kind === 'number') return Number(el.getAttribute('default-value'));
+    if (c.kind === 'select') return el.getAttribute('default-value') ?? '';
+    return field(el)?.getAttribute('value') ?? '';
+  }
+  const decode = (c, s) => c.kind === 'toggle' ? s === '1' : c.kind === 'number' ? Number(s) : s;
+  function labelOf(el) {
+    const named = $('[aria-label]', el) || field(el);
+    return (named?.getAttribute('aria-label') || named?.placeholder || el.closest('label')?.innerText || el.textContent || el.dataset.state).trim();
+  }
+  function apply(c, v) {
+    const el = c.el;
+    state[c.key] = v;
+    if (c.kind === 'toggle') {
+      el[el.tagName === 'UI-SWITCH' ? 'checked' : 'pressed'] = !!v;
+      $('button', el)?.setAttribute('aria-pressed', String(!!v));
+    } else if (c.kind === 'text') field(el).value = v;
+    else el.value = v;
+    if (c.out) c.out.textContent = c.format(v);
+  }
+  function heard(c, v) {
+    state[c.key] = v;
+    if (c.out) c.out.textContent = c.format(v);
+    changed();
+  }
+  function bind(el, extra = {}) {
+    const key = el.dataset.state, old = controls.get(key), kind = KIND[el.tagName];
+    if (old?.el === el) return;
+    if (old?.el.isConnected) throw new Error(`artifact: two controls share the key "${key}"; keys must be unique`);
+    if (!kind) throw new Error(`artifact: data-state="${key}" goes on a ui-input, ui-select, ui-toggle, ui-switch or ui-slider`);
+    const c = Object.assign(old || {key, param: false, format: String}, extra, {el, kind});
+    c.label ||= labelOf(el);
+    controls.set(key, c);
+    if (old) apply(c, state[key]);
+    else { c.def = defaultOf(c); apply(c, hash.has(key) ? decode(c, hash.get(key)) : c.def); }
+    if (kind === 'text') field(el).addEventListener('input', e => heard(c, e.target.value));
+    else if (kind === 'toggle') el.addEventListener(el.tagName === 'UI-SWITCH' ? 'checkedchange' : 'pressedchange', e => heard(c, !!e.detail.value));
+    else el.addEventListener('valuechange', e => heard(c, kind === 'number' ? Number(e.detail.value) : e.detail.value ?? ''));
+    updateResets();
+  }
+  function updateResets() {
+    const boxes = new Map();
+    for (const c of controls.values()) {
+      const box = c.el.closest('[data-params], .toolbar');
+      if (box) boxes.set(box, boxes.get(box) || state[c.key] !== c.def);
+    }
+    for (const [box, dirty] of boxes) {
+      let r = $(':scope > .reset', box);
+      if (!r) {
+        r = Object.assign(document.createElement('button'), {type: 'button', className: 'link reset', textContent: 'Reset'});
+        r.onclick = () => { for (const c of controls.values()) if (box.contains(c.el)) apply(c, c.def); changed(); };
+        box.insertBefore(r, $(':scope > .grow', box));
+      }
+      r.hidden = !dirty;
+    }
+  }
+  let pending = false;
+  function changed() {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      const p = new URLSearchParams();
+      for (const c of controls.values()) if (state[c.key] !== c.def) p.set(c.key, typeof state[c.key] === 'boolean' ? (state[c.key] ? '1' : '0') : state[c.key]);
+      history.replaceState(null, '', p.size ? '#' + p : location.pathname + location.search);
+      updateResets();
+      listeners.forEach(fn => fn(state));
+      charts.forEach(render);
+      updateSelbar();
+    });
+  }
+  function param(o) {
+    const box = (typeof o.into === 'string' ? $(o.into) : o.into) || $('[data-params]');
+    const type = o.type || 'range', format = o.format || (v => v + (o.unit ? ' ' + o.unit : ''));
+    const label = esc(o.label), item = ([v, l = v]) => `<ui-select-item value="${esc(v)}">${esc(l)}</ui-select-item>`;
+    const wrap = document.createElement(type === 'toggle' ? 'label' : 'div');
+    wrap.className = type === 'toggle' ? 'switch' : 'param';
+    wrap.innerHTML = type === 'toggle'
+      ? `${label} <ui-switch${o.value ? ' default-checked' : ''}><ui-switch-thumb></ui-switch-thumb></ui-switch>`
+      : `<span class="param-label">${label}</span>` + (type === 'select'
+        ? `<ui-select default-value="${esc(o.value ?? [].concat(o.options[0])[0])}"><ui-select-trigger><button type="button" aria-label="${label}"><ui-select-value></ui-select-value></button></ui-select-trigger>`
+          + `<ui-select-content hidden>${o.options.map(x => item([].concat(x))).join('')}</ui-select-content></ui-select>`
+        : `<ui-slider min="${o.min ?? 0}" max="${o.max ?? 100}" step="${o.step ?? 1}" default-value="${o.value}"><ui-slider-control><ui-slider-track>`
+          + `<ui-slider-indicator></ui-slider-indicator><ui-slider-thumb aria-label="${label}"></ui-slider-thumb></ui-slider-track></ui-slider-control></ui-slider>`
+          + '<output class="param-value"></output>');
+    const el = $('ui-switch, ui-select, ui-slider', wrap);
+    el.dataset.state = o.id;
+    // The thumb announces the same text the page shows.
+    if (type === 'range') el.format = format;
+    box.insertBefore(wrap, $(':scope > .reset', box));
+    bind(el, {label: o.label, param: true, format, out: $('output', wrap)});
+    return () => state[o.id];
+  }
+  function set(key, v) {
+    const c = controls.get(key);
+    if (!c) throw new Error('artifact.set: unknown key ' + key);
+    apply(c, v);
+    changed();
+  }
+
+  // ---- charts (ECharts, loaded on first use; without it charts show their Markdown fallback) ----
+  const charts = [], chartOf = new Map();
+  let echartsRequested = false;
+  function theme() {
+    const v = cssVar, ink = v('ink-body'), muted = v('ink-muted'), line = v('border-light'), strong = v('border-strong');
+    const sans = v('font-sans'), mono = v('font-mono'), card = v('bg-card'), label = {color: ink, fontFamily: sans, fontSize: 12};
+    const axis = {axisLine: {lineStyle: {color: strong}}, axisTick: {show: false}, splitLine: {lineStyle: {color: line}},
+      axisLabel: {color: muted, fontFamily: mono, fontSize: 11}, nameTextStyle: {color: muted, fontFamily: mono, fontSize: 11}};
+    return {
+      color: [v('accent'), v('accent-2'), v('ink-secondary'), muted, v('ink-faint'), strong],
+      backgroundColor: 'transparent', textStyle: {color: ink, fontFamily: sans, fontSize: 12},
+      title: {textStyle: {color: v('ink-heading'), fontWeight: 500, fontSize: 14, fontFamily: sans}, subtextStyle: {color: muted}},
+      legend: {textStyle: {color: v('ink-secondary'), fontSize: 12, fontFamily: sans}, icon: 'roundRect', itemWidth: 10, itemHeight: 10},
+      tooltip: {backgroundColor: card, borderColor: line, borderWidth: 1, padding: [8, 12], textStyle: {color: ink, fontFamily: sans, fontSize: 12},
+        extraCssText: 'box-shadow:none;border-radius:8px'},
+      categoryAxis: axis, valueAxis: axis, logAxis: axis, timeAxis: axis,
+      line: {symbol: 'circle', symbolSize: 5, lineStyle: {width: 2}}, scatter: {symbolSize: 8},
+      sankey: {itemStyle: {borderColor: strong, borderWidth: 1}, label, lineStyle: {color: 'source', opacity: .25, curveness: .5}},
+    };
+  }
+  const chartMd = c => c.md ? c.md(state) : `*[Chart: ${c.el.getAttribute('aria-label') || 'untitled'}]*`;
+  function render(c) {
+    if (c.instance) return c.instance.setOption(c.optionFn(state), {notMerge: true});
+    c.el.innerHTML = '<pre class="chart-fallback"></pre>';
+    c.el.firstChild.textContent = chartMd(c);
+  }
+  function initCharts() {
+    echarts.registerTheme('artifact', theme());
+    for (const c of charts) {
+      c.instance?.dispose();
+      c.el.innerHTML = '';
+      c.instance = echarts.init(c.el, 'artifact', {renderer: 'svg'});
+      // A viewBox matching the rendered size lets the print stylesheet scale the chart to the page.
+      c.instance.on('finished', () => {
+        const svg = $('svg', c.el);
+        svg?.setAttribute('viewBox', `0 0 ${svg.getAttribute('width')} ${svg.getAttribute('height')}`);
+      });
+      render(c);
+    }
+  }
+  function chart(target, optionFn, opts = {}) {
+    const el = typeof target === 'string' ? document.getElementById(target) : target;
+    const c = {el, optionFn, md: opts.md, instance: null};
+    el.classList.add('chart');
+    el.setAttribute('role', 'img');
+    charts.push(c); chartOf.set(el, c);
+    render(c);
+    new ResizeObserver(() => c.instance?.resize()).observe(el);
+    if (window.echarts) initCharts();
+    else if (!echartsRequested) {
+      echartsRequested = true;
+      document.head.append(Object.assign(document.createElement('script'), {src: ECHARTS_URL, onload: initCharts}));
+    }
+    return c;
+  }
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => window.echarts && charts.length && initCharts());
+
+  function spark(values, o = {}) {
+    const w = o.w || 80, h = o.h || 20, colors = o.colors || ['var(--accent)', 'var(--accent-2)', 'var(--ink-muted)'];
+    const series = Array.isArray(values[0]) ? values[0].map((_, j) => values.map(v => v[j])) : [values];
+    const nums = series.flat().filter(Number.isFinite), max = Math.max(...nums, 0), min = o.type === 'line' ? Math.min(...nums) : 0;
+    const n = values.length, gw = w / n, bw = Math.max(1, (gw - 1) / series.length), span = max - min || 1;
+    const tip = (i, j) => o.tip ? `<title>${esc(o.tip(i, j))}</title>` : '';
+    const body = series.map((s, j) => o.type === 'line'
+      ? `<polyline fill="none" stroke-width="1.5" stroke-linejoin="round" style="stroke:${colors[j]}" points="${s.map((v, i) => Number.isFinite(v) ? `${((i + .5) * gw).toFixed(1)},${(h - 1 - (v - min) / span * (h - 2)).toFixed(1)}` : '').join(' ')}"/>`
+      : s.map((v, i) => {
+          const bh = Math.max(0, (+v || 0) / span * h);
+          return `<rect x="${(i * gw + j * bw).toFixed(1)}" y="${(h - bh).toFixed(1)}" width="${Math.max(.5, bw - .5).toFixed(1)}" height="${bh.toFixed(1)}" style="fill:${colors[j]}">${tip(i, j)}</rect>`;
+        }).join('')).join('');
+    return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(o.label || 'trend')}">${body}</svg>`;
+  }
+
+  // ---- Markdown ----
+  const BLOCK = new Set(('ADDRESS ARTICLE ASIDE BLOCKQUOTE DETAILS DIV DL FIELDSET FIGURE FIGCAPTION FOOTER FORM H1 H2 H3 H4 H5 H6 HEADER HR LI MAIN NAV OL P PRE SECTION TABLE UL'
+    + ' UI-COLLAPSIBLE UI-COLLAPSIBLE-PANEL UI-TABS UI-TABS-PANEL').split(' '));
+  // Controls and component chrome never reach Markdown; a collapsed or unselected panel still does.
+  const SKIP = 'script,style,template,noscript,button,input,select,textarea,output,svg,canvas,summary,.toolbar,[data-params],.reset,'
+    + 'ui-menu,ui-toast-region,ui-select,ui-slider,ui-switch,ui-checkbox,ui-tooltip-content,ui-tabs-list,ui-collapsible-trigger';
+  const PANELS = 'ui-collapsible-panel,ui-tabs-panel';
+  let titleEl = null;
+  // undefined: serialise normally; null: leave out; a string: use it instead.
+  function special(el) {
+    if (el.matches('[data-export="skip"]')) return null;
+    if (chartOf.has(el)) return chartMd(chartOf.get(el));
+    if (el.hasAttribute('data-md')) return el.dataset.md;
+    if (el.matches('ui-tooltip-trigger')) return el.textContent.trim();
+    if (el.matches(PANELS)) return;
+    if (el.matches(SKIP) || el.hidden || getComputedStyle(el).display === 'none') return null;
+  }
+  const mark = (m, s) => s.trim() ? s.replace(/^(\s*)(.*?)(\s*)$/s, `$1${m}$2${m}$3`) : s;
+  function inline(node, inTable) {
+    let s = '';
+    for (const n of node.childNodes) {
+      if (n.nodeType === 3) { s += n.nodeValue.replace(/\s+/g, ' '); continue; }
+      if (n.nodeType !== 1) continue;
+      const sp = special(n);
+      if (sp === null) continue;
+      let t = sp;
+      if (t === undefined) {
+        const href = n.getAttribute('href');
+        t = n.tagName === 'BR' ? (inTable ? ' ' : '  \n')
+          : n.tagName === 'A' ? (href && !href.startsWith('#') ? `[${inline(n, inTable).trim()}](${n.href})` : inline(n, inTable))
+          : n.tagName === 'CODE' ? '`' + n.textContent + '`'
+          : ['B', 'STRONG'].includes(n.tagName) ? mark('**', inline(n, inTable))
+          : ['I', 'EM'].includes(n.tagName) ? mark('*', inline(n, inTable))
+          : n.tagName === 'IMG' ? (n.src.startsWith('data:') ? n.alt : `![${n.alt}](${n.src})`)
+          : inline(n, inTable);
+      }
+      if (!/^inline/.test(getComputedStyle(n).display) && s && !/\s$/.test(s)) s += ' ';
+      s += t;
+    }
+    return s;
+  }
+  function list(el) {
+    let i = el.start || 1;
+    return [...el.children].filter(li => li.tagName === 'LI' && special(li) !== null).map(li => {
+      const marker = el.tagName === 'OL' ? `${i++}.` : '-';
+      return marker + ' ' + (special(li) ?? blocks(li).join('\n')).replace(/\n/g, '\n' + ' '.repeat(marker.length + 1));
+    }).join('\n');
+  }
+  function gfm(head, rows) {
+    const keep = [...head.cells].map(c => special(c) !== null);
+    const cells = r => [...r.cells].filter((_, i) => keep[i]);
+    const text = c => (special(c) ?? inline(c, true)).replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|');
+    const line = xs => '| ' + xs.join(' | ') + ' |';
+    return [line(cells(head).map(c => text(c) || ' ')), line(cells(head).map(c => c.classList.contains('num') ? '---:' : '---')),
+      ...rows.map(r => line(cells(r).map(text)))].join('\n');
+  }
+  function table(t) {
+    const head = t.tHead?.rows[0] || t.rows[0];
+    return head ? gfm(head, [...t.rows].filter(r => r !== head && r.parentElement !== t.tHead && special(r) !== null)) : '';
+  }
+  function block(n, out) {
+    const tag = n.tagName;
+    if (/^H[1-6]$/.test(tag)) { if (n !== titleEl) out.push('#'.repeat(tag[1]) + ' ' + inline(n).trim()); }
+    else if (tag === 'P') { const t = inline(n).trim(); if (t) out.push(t); }
+    else if (tag === 'UL' || tag === 'OL') out.push(list(n));
+    else if (tag === 'TABLE') out.push(table(n));
+    else if (tag === 'PRE') out.push('```\n' + n.textContent.replace(/\n$/, '') + '\n```');
+    else if (tag === 'HR') out.push('---');
+    else if (tag === 'BLOCKQUOTE') out.push(blocks(n).join('\n\n').replace(/^/gm, '> '));
+    else if (n.matches('.metrics')) out.push([...n.children].filter(m => special(m) !== null).map(m => '- ' + (special(m) ?? inline(m).trim())).join('\n'));
+    else if (tag === 'UI-TABS') for (const p of $$(':scope > ui-tabs-panel', n)) {
+      const tab = $$('ui-tabs-tab', n).find(t => t.getAttribute('value') === p.getAttribute('value'));
+      if (tab) out.push('**' + tab.textContent.trim() + '**');
+      blocks(p, out);
+    }
+    else {
+      const summary = tag === 'DETAILS' ? $(':scope > summary', n) : tag === 'UI-COLLAPSIBLE' && $('ui-collapsible-trigger', n);
+      if (summary) out.push('**' + summary.textContent.replace(/\s+/g, ' ').trim() + '**');
+      blocks(n, out);
+    }
+  }
+  function blocks(node, out = []) {
+    let buf = '';
+    const flush = () => { const t = buf.replace(/[ \t]+/g, ' ').trim(); if (t) out.push(t); buf = ''; };
+    for (const n of node.childNodes) {
+      if (n.nodeType === 3) { buf += n.nodeValue.replace(/\s+/g, ' '); continue; }
+      if (n.nodeType !== 1) continue;
+      const sp = special(n);
+      if (sp === null) continue;
+      if (!BLOCK.has(n.tagName)) { buf += sp ?? inline({childNodes: [n]}); continue; }
+      flush();
+      if (sp !== undefined) { if (sp.trim()) out.push(sp.trim()); } else block(n, out);
+    }
+    flush();
+    return out;
+  }
+  function valueText(c) {
+    const v = state[c.key];
+    if (c.kind === 'select') return $$('ui-select-item', c.el).find(i => i.getAttribute('value') === String(v))?.textContent.trim() ?? v;
+    return typeof v === 'boolean' ? (v ? 'on' : 'off') : c.format(v);
+  }
+  function markdown() {
+    titleEl = $('h1', main);
+    const lines = ['# ' + (titleEl?.textContent || document.title).replace(/\s+/g, ' ').trim()], all = [...controls.values()];
+    const params = all.filter(c => c.param), filters = all.filter(c => !c.param && state[c.key] !== c.def);
+    if (params.length) lines.push('**Parameters:** ' + params.map(c => `${c.label}: ${valueText(c)}`).join(' · '));
+    if (filters.length) lines.push('**Filters:** ' + filters.map(c => `${c.label}: ${valueText(c)}`).join(' · '));
+    return lines.concat(blocks(main)).join('\n\n') + '\n';
+  }
+
+  // ---- selection ----
+  const selected = new Set();
+  let lastRow = null;
+  const rowsOf = t => $$('tbody tr[data-select]', t);
+  const selectedItems = () => $$('[data-select]').filter(el => selected.has(el.dataset.select) && shown(el));
+  function setSel(el, on) {
+    on ? selected.add(el.dataset.select) : selected.delete(el.dataset.select);
+    el.classList.toggle('is-selected', on);
+    if (el._box) el._box.checked = on;
+  }
+  function checkbox(label) {
+    const box = document.createElement('ui-checkbox');
+    box.setAttribute('aria-label', label);
+    box.innerHTML = '<ui-checkbox-indicator></ui-checkbox-indicator>';
+    return box;
+  }
+  function selectAllBox(t) {
+    if (t._all) return;
+    const all = t._all = checkbox('Select all visible rows');
+    all.addEventListener('checkedchange', e => { rowsOf(t).filter(shown).forEach(r => setSel(r, e.detail.value === true)); updateSelbar(); });
+    [...(t.tHead?.rows || [])].forEach((r, i) => {
+      const th = Object.assign(document.createElement('th'), {className: 'sel'});
+      th.dataset.export = 'skip';
+      if (!i) th.append(all);
+      r.prepend(th);
+    });
+    $('colgroup', t)?.prepend(Object.assign(document.createElement('col'), {className: 'sel'}));
+  }
+  // Shift with a click or Space extends from the last row ticked to this one.
+  function picked(el, on, shiftKey) {
+    const t = el.tagName === 'TR' && el.closest('table'), rows = t ? rowsOf(t).filter(shown) : [];
+    const a = rows.indexOf(lastRow), b = rows.indexOf(el);
+    if (shiftKey && a >= 0 && b >= 0) rows.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(r => setSel(r, on));
+    else setSel(el, on);
+    lastRow = el;
+    updateSelbar();
+  }
+  function enhanceSelect() {
+    for (const el of $$('[data-select]')) {
+      if (!el._box) {
+        const box = el._box = checkbox('Select ' + el.dataset.select);
+        box.addEventListener('checkedchange', e => picked(el, e.detail.value === true, e.detail.event?.shiftKey));
+        if (el.tagName === 'TR') {
+          const td = Object.assign(document.createElement('td'), {className: 'sel'});
+          td.dataset.export = 'skip';
+          td.append(box);
+          el.prepend(td);
+          selectAllBox(el.closest('table'));
+        } else {
+          box.classList.add('sel-box');
+          el.classList.add('selectable');
+          el.append(box);
+        }
+      }
+      setSel(el, selected.has(el.dataset.select));
+    }
+    updateSelbar();
+  }
+  function updateSelbar() {
+    const n = selectedItems().length;
+    selbar.hidden = !n;
+    document.body.classList.toggle('has-selection', n > 0);
+    $('.n', selbar).textContent = n + ' selected';
+    for (const t of new Set($$('tr[data-select]').map(r => r.closest('table')))) {
+      const vis = rowsOf(t).filter(shown), k = vis.filter(r => selected.has(r.dataset.select)).length;
+      if (t._all) t._all.checked = !k ? false : k === vis.length ? true : 'indeterminate';
+    }
+  }
+  function selectionMarkdown(items = selectedItems()) {
+    if (artifact.onCopySelection) return artifact.onCopySelection(items);
+    const tables = new Map(), cards = [], out = [];
+    for (const el of items) {
+      if (el.tagName !== 'TR') { cards.push(el); continue; }
+      const t = el.closest('table');
+      tables.set(t, [...(tables.get(t) || []), el]);
+    }
+    for (const [t, rows] of tables) {
+      const heading = tables.size > 1 && t.closest('section')?.querySelector('h2, h3')?.textContent.trim();
+      out.push((heading ? `**${heading}**\n\n` : '') + gfm(t.tHead?.rows[0] || t.rows[0], rows));
+    }
+    if (cards.length) out.push(cards.map(c => '- ' + c.dataset.select + (c.dataset.md ? ': ' + c.dataset.md : '')).join('\n'));
+    return out.join('\n\n') + '\n';
+  }
+  // A click anywhere on a card ticks it, except on its links, controls and own checkbox.
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-select]');
+    if (!el || el.tagName === 'TR' || e.target.closest('a, button, input, select, label, summary, ui-checkbox')) return;
+    setSel(el, !selected.has(el.dataset.select));
+    updateSelbar();
+  });
+
+  // ---- table of contents ----
+  let heads = [], tocKey = '';
+  function placeToc() {
+    const r = main.getBoundingClientRect(), pad = parseFloat(getComputedStyle(main).paddingRight);
+    const left = r.right - pad + 40, room = document.documentElement.clientWidth - left - 24;
+    toc.hidden = heads.length < 3 || room < 150;
+    if (!toc.hidden) Object.assign(toc.style, {left: left + 'px', width: Math.min(220, room) + 'px'});
+  }
+  function spy() {
+    if (toc.hidden) return;
+    let cur = heads[0];
+    for (const h of heads) if (h.getBoundingClientRect().top < 160) cur = h;
+    if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) cur = heads[heads.length - 1];
+    $$('a', toc).forEach(a => a.hash === '#' + cur.id ? a.setAttribute('aria-current', 'location') : a.removeAttribute('aria-current'));
+  }
+  function buildToc() {
+    heads = $$('h2[id]', main).filter(shown);
+    const key = heads.map(h => h.id + h.textContent).join('|');
+    if (key !== tocKey) {
+      tocKey = key;
+      toc.innerHTML = '<ol>' + heads.map(h => `<li><a href="#${esc(h.id)}">${esc(h.textContent.trim())}</a></li>`).join('') + '</ol>';
+    }
+    placeToc();
+    spy();
+  }
+  toc.addEventListener('click', e => {
+    const a = e.target.closest('a');
+    if (!a) return;
+    e.preventDefault();
+    const h = document.getElementById(a.hash.slice(1));
+    h.scrollIntoView({behavior: reduced.matches ? 'auto' : 'smooth', block: 'start'});
+    h.setAttribute('tabindex', '-1');
+    h.focus({preventScroll: true});
+  });
+  addEventListener('scroll', () => requestAnimationFrame(spy), {passive: true});
+  addEventListener('resize', () => { placeToc(); spy(); });
+
+  // ---- export menu (ui-menu runs its keyboard, focus and dismissal) and the selection bar ----
+  const actions = {
+    'copy-md': () => copy(markdown(), 'Copied as Markdown'),
+    'download-md': () => download('.md', markdown(), 'text/markdown'),
+    'download-html': () => download('.html', source(), 'text/html'),
+    'print': () => print(),
+    'copy-selection': () => copy(selectionMarkdown(), `Copied ${selectedItems().length} selected as Markdown`),
+    'clear-selection': () => { selected.clear(); $$('[data-select]').forEach(el => setSel(el, false)); updateSelbar(); },
+  };
+  $('#export').addEventListener('action', e => actions[e.detail.value]?.());
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-action]');
+    if (b) actions[b.dataset.action]();
+  });
+
+  // ---- print: open collapsed blocks (the print CSS also shows their panels) ----
+  let reopened = [];
+  addEventListener('beforeprint', () => {
+    reopened = $$('ui-collapsible').filter(c => !c.open);
+    reopened.forEach(c => c.open = true);
+  });
+  addEventListener('afterprint', () => reopened.forEach(c => c.open = false));
+
+  // ---- keep enhancements in sync with what the page script renders ----
+  function refresh() {
+    $$('[data-state]').forEach(el => bind(el));
+    $$('.clip:not([title])', main).forEach(c => c.title = c.textContent.trim());
+    enhanceSelect();
+    buildToc();
+  }
+  // Runs as a microtask after the page script writes HTML, so new rows get their checkbox before paint.
+  // Changes the components make to their own markup are left out.
+  const OWN = '.chart,ui-checkbox,ui-input,ui-select,ui-slider,ui-switch,ui-toggle,ui-tooltip';
+  new MutationObserver(records => {
+    if (!records.every(r => r.target.closest?.(OWN))) refresh();
+  }).observe(main, {childList: true, subtree: true});
+
+  const artifact = window.artifact = {
+    state, param, set, chart, spark, toast, esc, css: cssVar, markdown, selectionMarkdown, onCopySelection: null,
+    on: (name, fn) => { if (name !== 'change') throw new Error('artifact.on: only "change"'); listeners.push(fn); },
+    link: (href, text) => `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(text ?? href)}</a>`,
+  };
+  refresh();
+})();
+</script>
+<!-- ================= EDIT BELOW: page script ================= -->
+<script>
+// Render everything from one data array; every control filters the same source.
+const DATA = [
+  {name: 'Row label, unique on the page', group: 'Group A', share: .82, value: 1240.5, trend: [4, 5, 5, 7, 6, 8, 9]},
+  {name: 'Second row', group: 'Group A', share: .41, value: 860, trend: [6, 6, 5, 5, 4, 4, 3]},
+  {name: 'A long label clips with an ellipsis and keeps its full text in the tooltip', group: 'Group B', share: .27, value: 412.25, trend: [2, 3, 2, 4, 3, 3, 4]},
+  {name: 'Fourth row', group: 'Group B', share: .12, value: 97, trend: [1, 1, 2, 1, 1, 2, 1]},
+  {name: 'Fifth row', group: 'Group C', share: .05, value: 33, trend: [0, 1, 0, 1, 1, 0, 1]},
+];
+const {esc, link, spark} = artifact;
+const nf = (v, d = 0) => Number(v).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+const BADGE = {flag: '<span class="badge accent">Flag</span>', check: '<span class="badge accent-2">Check</span>', ok: '<span class="badge">OK</span>'};
+
+artifact.param({id: 'flagFrom', label: 'Flag from (share)', min: 10, max: 90, step: 5, value: 60, unit: '%'});
+const status = (d, s) => d.share * 100 >= s.flagFrom ? 'flag' : d.share * 100 >= s.flagFrom / 2 ? 'check' : 'ok';
+document.querySelector('[data-state=group] ui-select-content').insertAdjacentHTML('beforeend',
+  [...new Set(DATA.map(d => d.group))].map(g => `<ui-select-item value="${esc(g)}">${esc(g)}</ui-select-item>`).join(''));
+
+function render(s) {
+  const q = s.q.toLowerCase();
+  const rows = DATA.filter(d => s[status(d, s)] && (!s.group || d.group === s.group) && (!q || d.name.toLowerCase().includes(q)));
+  document.getElementById('rows').innerHTML = rows.map(d => `<tr data-select="${esc(d.name)}">
+    <td>${BADGE[status(d, s)]}</td><td class="clip">${link('https://example.com/' + encodeURIComponent(d.name), d.name)}</td>
+    <td>${esc(d.group)}</td><td class="num">${nf(d.value, 1)}</td><td class="num">${nf(d.share * 100)} %</td><td>${spark(d.trend)}</td></tr>`).join('');
+  document.getElementById('count').textContent = rows.length + ' / ' + DATA.length;
+  const n = k => DATA.filter(d => status(d, s) === k).length;
+  document.getElementById('metrics').innerHTML = [[n('flag'), 'flagged, above the threshold', 'accent'], [n('check'), 'to check'],
+    [nf(DATA.reduce((a, d) => a + d.value, 0)), 'total value, the unit in the caption']]
+    .map(([v, l, c = '']) => `<div class="metric"><b class="${c}">${v}</b><span>${l}</span></div>`).join('');
+}
+artifact.on('change', render);
+render(artifact.state);
+
+artifact.chart('chart-value', s => ({
+  grid: {left: 8, right: 16, top: 16, bottom: 8, containLabel: true},
+  tooltip: {trigger: 'axis', axisPointer: {type: 'shadow', shadowStyle: {opacity: .04}}},
+  xAxis: {type: 'category', data: DATA.map((d, i) => 'Row ' + (i + 1))},
+  yAxis: {type: 'value'},
+  // Flagged rows in the accent (the first palette colour), the others in a faint grey.
+  series: [{type: 'bar', barMaxWidth: 36,
+    data: DATA.map(d => status(d, s) === 'flag' ? d.value : {value: d.value, itemStyle: {color: artifact.css('ink-faint')}})}],
+}), {md: s => '| Row | Value | Status |\n|---|---:|---|\n' + DATA.map(d => `| ${d.name} | ${nf(d.value, 1)} | ${status(d, s)} |`).join('\n')});
+</script>
+<!-- ================= EDIT ABOVE ================= -->
+</body>
+</html>
