@@ -769,6 +769,8 @@ tr,.card,.metric,.chart,.archify-embed{break-inside:avoid}.archify-embed>svg{wid
     if (cards.length) out.push(cards.map(c => '- ' + c.dataset.select + (c.dataset.md ? ': ' + c.dataset.md : '')).join('\n'));
     return out.join('\n\n') + '\n';
   }
+  // Shift extends a range: keep the browser from also selecting the text between the two boxes.
+  document.addEventListener('mousedown', e => { if (e.shiftKey && e.target.closest('[data-select] ui-checkbox')) e.preventDefault(); });
   // A click anywhere on a card ticks it, except on its links, controls and own checkbox.
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-select]');
