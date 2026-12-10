@@ -1,5 +1,21 @@
 local aerospace = require("aerospace")
 
+-- Some apps (DaisyDisk with its scan sheet attached) return an empty AXWindows list, so
+-- getWindow misses their window although AXMainWindow/AXFocusedWindow still expose it.
+local function findWindow(application, windowId)
+  local window = application:getWindow(windowId)
+  if window then
+    return window
+  end
+
+  for _, getCandidate in ipairs({ application.mainWindow, application.focusedWindow }) do
+    local candidate = getCandidate(application)
+    if candidate and candidate:id() == windowId then
+      return candidate
+    end
+  end
+end
+
 local function start()
   -- AeroSpace emulates workspaces by parking hidden windows 1px inside the bottom-right corner and
   -- restores floating ones from the position/size it saved at hide time. Apps that resize, move, or
@@ -29,7 +45,7 @@ local function start()
           -- hs.window.get scans every app through AX. Query only the floating window's owner
           -- so unrelated slow apps cannot stall input on every workspace change.
           local application = hs.application.applicationForPID(entry["app-pid"])
-          local window = application and application:getWindow(entry["window-id"])
+          local window = application and findWindow(application, entry["window-id"])
           if window then
             local frame = window:frame()
             local screenFrame = screen:frame()

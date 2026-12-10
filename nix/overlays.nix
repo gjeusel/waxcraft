@@ -52,6 +52,21 @@
     });
   };
 
+  # Keep the CLI at the version of the renewex Coder server: cloud-renewex/metal/hetzner/values.yaml
+  # `coder_version`.
+  coder = final: prev: {
+    coder = prev.coder.overrideAttrs (old: rec {
+      version = "2.37.9";
+      src = prev.fetchurl {
+        url = "https://github.com/coder/coder/releases/download/v${version}/coder_${version}_darwin_arm64.zip";
+        hash = "sha256-Lv/KvT6TRvDgU7om95JRuEsAC5rSYrEOmgrMEt0hLjs=";
+      };
+      # Drop the Nix terraform wrapper: only the server's provisioner uses it, and nixpkgs has no
+      # prebuilt aarch64-darwin terraform (Homebrew provides one).
+      postInstall = "";
+    });
+  };
+
   atuin = final: prev: {
     atuin = nixpkgs-unstable.legacyPackages.${final.stdenv.hostPlatform.system}.atuin;
   };

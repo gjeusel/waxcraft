@@ -201,6 +201,7 @@
     protonmail-desktop
 
     # ----- LLM tools -----
+    coder # CLI for the renewex Coder server; version pinned in overlays.nix
     agent-browser
 
     # ----- experiments -----

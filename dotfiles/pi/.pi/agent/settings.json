@@ -1,5 +1,5 @@
 {
-  "lastChangelogVersion": "1.6.1",
+  "lastChangelogVersion": "1.8.0",
   "theme": "nord",
   "tuiMode": "fullscreen",
   "shellPath": "/run/current-system/sw/bin/bash",
@@ -16,7 +16,6 @@
     "openai-codex/gpt-6-luna",
     "mistral-eu/zai-glm-5-3",
     "mistral/mistral-large-4",
-    "moonshotai/kimi-k3",
     "deepseek/deepseek-flash",
     "claude-code/claude-sonnet-5-5",
     "claude-code/claude-opus-5-5",
