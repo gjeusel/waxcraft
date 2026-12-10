@@ -66,11 +66,12 @@ Carried means `git status --short` and `git rev-parse HEAD` agree on both sides.
 ```sh
 rex -S HOST cp "$PI_SESSION_FILE" :.pi/hop/<session id>.jsonl
 rex -S HOST window new -s ai-agents <branch or task> -c <worktree> --focus=false --json \
-  -- pi --fork <host home>/.pi/hop/<session id>.jsonl --model <provider/model> \
+  -- pi --approve --fork <host home>/.pi/hop/<session id>.jsonl --model <provider/model> \
      --thinking <level> '<takeover>'
 ```
 
-`rex -S HOST new ai-agents --window … ` instead when that session does not exist yet. The copy holds
+`rex -S HOST new ai-agents --window … ` instead when that session does not exist yet. `--approve`
+answers pi's project trust question, which nobody is there to answer. The copy holds
 the conversation up to your last finished turn, so the `<takeover>` message carries what the copy
 lacks:
 
