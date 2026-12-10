@@ -24,7 +24,8 @@ export interface AgentRow {
   repo: string;
   branch: string;
   mr?: string;
-  modified: Date;
+  /** Last write of its session; unknown for an agent on a host. */
+  modified?: Date;
 }
 
 /** The footer status of the agents fired from a session, as icon counts: `fire ●2 ◐1 ✓9`. */
@@ -42,7 +43,7 @@ export function agentLabels(rows: readonly AgentRow[]): string[] {
   const seen = new Map<string, number>();
 
   return rows.map((row) => {
-    const parts = [`${STATE_ICONS[row.state]} ${row.state}`, row.repo, row.branch, row.mr && `MR ${row.mr}`, row.modified.toLocaleString()];
+    const parts = [`${STATE_ICONS[row.state]} ${row.state}`, row.repo, row.branch, row.mr && `MR ${row.mr}`, row.modified?.toLocaleString()];
     const label = parts.filter(Boolean).join('  ·  ');
     const count = (seen.get(label) ?? 0) + 1;
     seen.set(label, count);

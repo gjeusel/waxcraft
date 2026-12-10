@@ -30,8 +30,10 @@ After upgrading Hunk, start a new Pi session or run `/reload` before reviewing a
 
 Prompt templates in `prompts/` are shorthands for frequent requests: `/cp` commits and pushes the
 task's changes, `/rv` and `/rvloop` run reviewer-subagent rounds against the base branch and fix
-confirmed findings, `/slim` trims what the branch added, and `/gi` runs `/glab issue` without
-auto-merge unless asked. Each accepts optional trailing text as notes or focus.
+confirmed findings, `/slim` trims what the branch added, `/gi` runs `/glab issue` without
+auto-merge unless asked, and `/hop [host]` moves the session to a remote Rex host (the only one of
+`rex hosts` when none is named): the model bridges what the task needs there, carries the tree and the session file with
+`rex cp`, and stays local when the takeover fails. Each accepts optional trailing text as notes or focus.
 
 The `/hloop` command (`extensions/hunk-loop/`) addresses the notes left with `c` in a live Hunk
 session: the agent works through each note once, replies in at most 10 words (`done`,
@@ -677,6 +679,41 @@ The `/fire` command:
 The task is free text, read by the model: name the issue, the review, the merge, or another
 repository in it, as in `/fire #123, thorough review, merge it` or `/fire in venturi: bump zefire`.
 Only `list`, `prune`, `ping`, `switch`, `self-close`, `merge`, and a bare `run` are subcommands; `/fire run the migration` is a task.
+
+#### Firing on a host
+
+Naming a Rex host in the request (`/fire bump zefire on box`, `@box`) sets the tool's `host`, a label of
+`rex hosts`: the agent runs there, reached through Rex only (`rex -S <host>`, `rex cp`), never ssh.
+
+1. **Checks first.** Before anything is created on GitLab, one script on the host (in a Rex session of
+   its own, its output copied back with `rex cp`, then killed) checks that it answers and has `pi`,
+   `wt`, the glab skill and a glab sign-in, and that `pi --list-models` there lists the agent, worker,
+   and reviewer models.
+2. **GitLab stays here.** The issue, branch, and draft MR are opened from this machine, as for a local
+   fire.
+3. **Worktree.** The repository is the host's `~/src/<repo>`, cloned over HTTPS when missing, then
+   fetched; `wt switch` creates the worktree where the host's own Worktrunk configuration puts it, and
+   its path is read back.
+4. **Session.** The session is forked here, cut as for a local fire, into a temporary directory, copied
+   to `~/.pi/fire/` on the host, and started with `nice -n 10 pi --fork` in a tab of the host's
+   `ai-agents` session, named after the branch. Rex runs it through the login shell's environment.
+5. **Start.** The tool reads the pane (`rex capture`) until pi works on its brief, for up to 90 s. On a
+   failure it closes the tab and removes the worktree and the session files on the host; the issue,
+   branch, and MR stay, as locally.
+
+The brief gains a section on the host: the conversation's paths are this machine's, sibling
+repositories go to `~/src` there, and only pi-subagents' default agent types exist, so the reviewer is
+a `general-purpose` subagent told not to edit (model and thinking still imposed). Without this
+extension there, an agent asked to merge enables auto-merge itself with `glab_task.py merge` once its
+MR is published ready, and its tab stays open. The pitot loop is skipped, and said so in its final
+message, when the `pitot` CLI is not installed on the host.
+
+Following it: the handoff's `▸ Rex` line names the host. `/fire ping`, the footer count, and the settle
+notifications read its state and last paragraph from its pane, its session being on the host. `/fire
+switch` and `/fire list` (which also lists the tabs of `ai-agents` on each host that answers within
+5 s) focus its tab through Rex; showing it in the app needs Remote Control on in Rex's settings, as
+for a local session. `/fire prune`, `/fire self-close`, and `/fire merge` stay local: an agent on a
+host is pruned there, by closing its tab and running `wt remove`.
 
 The list shows each agent's state (working, done, failed, or stopped once its pi exited), repository,
 branch, and MR state. Picking a running agent makes its tab the active one of `ai-agents` and shows

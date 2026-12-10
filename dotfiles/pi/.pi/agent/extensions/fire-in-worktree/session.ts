@@ -29,6 +29,13 @@ export interface FireDetails {
   review: 'standard' | 'thorough' | 'none';
   autoMerge: boolean;
   setupFailure?: string;
+  /**
+   * The Rex host the agent runs on, a label of `rex hosts`; absent on this machine. `worktree` and
+   * `sessionFile` are then paths on the host, the latter the copy its pi was forked from.
+   */
+  host?: string;
+  /** With a host: the clone on this machine that GitLab is called from. */
+  clone?: string;
 }
 
 export function textOf(content: string | readonly { type: string; text?: string }[]): string {
@@ -212,9 +219,10 @@ export function requestText(request: readonly SessionEntry[]): string {
  * Fork the session file into a session of the worktree, resuming just before the request: the brief
  * restates it, and the launching turn's tool calls, still running, stay out. Storing it beside the
  * launching session would let `pi -c` there pick the agent's session, the most recently written.
+ * A fork for a host goes to `sessionDir`, a temporary directory, until it is copied there.
  */
-export function forkSession(parentFile: string, request: readonly SessionEntry[], entry: FireEntry, name: string): string {
-  const fork = SessionManager.forkFrom(parentFile, entry.worktree);
+export function forkSession(parentFile: string, request: readonly SessionEntry[], entry: FireEntry, name: string, sessionDir?: string): string {
+  const fork = SessionManager.forkFrom(parentFile, entry.worktree, sessionDir);
   const first = request.at(0);
   if (first?.parentId === null) fork.resetLeaf();
   else if (first?.parentId) fork.branch(first.parentId);

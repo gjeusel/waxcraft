@@ -62,6 +62,19 @@ export function originPath(url: string): string {
     .replace(/^[^/@]+@[^:]+:/, '');
 }
 
+/**
+ * The HTTPS form of an origin URL, which a host without this machine's SSH keys clones from with
+ * its own credentials.
+ */
+export function httpsOrigin(url: string): string {
+  const trimmed = url.trim();
+  const scp = /^[^/@]+@([^:/]+):(.+?)(\.git)?$/.exec(trimmed);
+  const ssh = /^ssh:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+?)(\.git)?$/.exec(trimmed);
+  const match = scp ?? ssh;
+
+  return match ? `https://${match[1]}/${match[2]}.git` : trimmed;
+}
+
 /** The origin URL of a main checkout, read from its git config without spawning git. */
 export function readOrigin(checkout: string): string | undefined {
   const config = join(checkout, '.git', 'config');

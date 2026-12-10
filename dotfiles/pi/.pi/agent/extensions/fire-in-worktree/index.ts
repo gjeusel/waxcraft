@@ -41,9 +41,33 @@ import { loadConfig, reviewersFor, type Review } from './config.ts';
 import { errorText, LONG_TIMEOUT_MS, run, runOrThrow } from './exec.ts';
 import { describeMr, gitlabGet, mrStates, type Mr } from './gitlab.ts';
 import { createMergeWatch, type MergeWatch } from './merge-watch.ts';
-import { agentClones, createWorktree, ensureClone, isTrustedClone, listLinkedWorktrees, resolveRepo } from './repo.ts';
+import { agentClones, createWorktree, ensureClone, httpsOrigin, isTrustedClone, listLinkedWorktrees, originPath, resolveRepo } from './repo.ts';
 import { agentLabels, agentState, firedStatus, pingReport, switchLabels, SWITCH_TO_PARENT, type AgentRow, type AgentState, type PingRow } from './report.ts';
-import { closeTabs, findPane, focusPane, jumpToTab, listTabs, openRexTab, ownPane, paneTail, REX_SESSION, rexSessionExists, tabLabel, tabOfPane, type Pane, type Tab, type TabState } from './rex.ts';
+import {
+  closeTabs,
+  copyToHost,
+  createHostWorktree,
+  findPane,
+  focusPane,
+  hostPiCommand,
+  jumpToTab,
+  listHosts,
+  listTabs,
+  openRexTab,
+  ownPane,
+  paneExited,
+  paneTail,
+  probeHost,
+  readPane,
+  removeHostWorktree,
+  REX_SESSION,
+  rexSessionExists,
+  tabLabel,
+  tabOfPane,
+  type Pane,
+  type Tab,
+  type TabState,
+} from './rex.ts';
 import {
   firedEntryOfBranch,
   firedSessionsOf,
@@ -53,6 +77,7 @@ import {
   lockFileOf,
   lockSession,
   ownFires,
+  sessionDirOf,
   paneFileOf,
   readFireRecord,
   readPaneRecord,
@@ -80,6 +105,10 @@ const BRIEF_TEMPLATE_PATH = fileURLToPath(new URL('brief.md', import.meta.url));
 const HANDOFF_TEMPLATE_PATH = fileURLToPath(new URL('handoff.md', import.meta.url));
 // The launched pi takes the session lock on start: until then, its launch is not confirmed.
 const START_TIMEOUT_MS = 45_000;
+// On a host, until its pane shows pi working: it starts a fresh pi with its packages over the network.
+const HOST_START_TIMEOUT_MS = 90_000;
+// Where the session a pi on a host is forked from is copied, under the host's home.
+const HOST_FIRED_DIR = '.pi/fire';
 
 /** What `glab_task.py open` prints. */
 interface OpenedTask {
@@ -101,12 +130,16 @@ interface FiredAgent extends AgentRow {
   sessionFile: string;
   pid?: number;
   tab?: Tab;
+  /** The Rex host it runs on, its session there; absent on this machine. */
+  host?: string;
+  hostSessionId?: string;
 }
 
 /** A fired agent, as the session that fired it follows it. */
 interface Watched {
   branch: string;
   sessionFile: string;
+  host?: string;
   /** Absent until first looked at: an agent found settled then is not announced. */
   state?: AgentState;
 }
@@ -167,6 +200,11 @@ const fireSchema = Type.Object(
         description: 'true only when the user explicitly asks for the MR to be merged or auto-merged; otherwise the MR is left ready for review.',
       }),
     ),
+    host: Type.Optional(
+      Type.String({
+        description: 'Label of the Rex host to fire on (`rex hosts`), only when the user names one; default this machine.',
+      }),
+    ),
   },
   { additionalProperties: false },
 );
@@ -195,6 +233,84 @@ export function renderTemplate(template: string, values: Record<string, string>)
 
     return values[key];
   });
+}
+
+/** Where a fired agent runs, when not on this machine: what its brief says differently. */
+export interface HostBrief {
+  host: string;
+  /** The glab skill's script on the host. */
+  glabTask: string;
+  /** Whether the pitot CLI runs on the host. */
+  hasPitot: boolean;
+}
+
+/**
+ * The parts of brief.md that depend on the agent's models, review, merge, and place. On a host, the
+ * agent has pi-subagents' default agent types only, and neither this extension nor its `/fire merge`.
+ */
+export function briefSteps(options: { reviewer?: string; workerModel?: string; autoMerge: boolean; glabTask: string; issueIid: number; onHost?: HostBrief }): {
+  workersStep: string;
+  reviewStep: string;
+  mergeStep: string;
+  pitotStep: string;
+} {
+  const { reviewer, workerModel, onHost } = options;
+
+  const reviewerAgent = onHost
+    ? `\`general-purpose\` subagent, told to review only and edit nothing,`
+    : '`reviewer` subagent';
+  const reviewStep = !reviewer
+    ? 'The user asked for no review: skip this step.'
+    : `Run a ${reviewerAgent} with thinking \`high\` and the model \`${reviewer}\`. Give it the issue, the diff to review, and the checks already run. Fix the findings you confirm, rerun the reviewer once if the fixes are substantial, and keep each dismissed finding with its reason for the MR description.`;
+  const workersStep = !workerModel
+    ? 'Implement the change yourself.'
+    : `Orchestrate rather than write the code yourself: plan the change, then delegate its implementation, in scoped and self-contained parts, to \`general-purpose\` subagents with the model \`${workerModel}\`, authorized to edit. Keep your own context for planning, integration, and verification, and check their actual changes.`;
+
+  // pitot reviews the pushed MR: it follows the pre-push review, and is skipped along with it.
+  const pitotStep = !reviewer
+    ? 'The user asked for no review: skip this step.'
+    : onHost && !onHost.hasPitot
+      ? `The pitot CLI is not installed on ${onHost.host}: skip this step, and end the final message's pitot section with \`pitot · stopped · not installed on ${onHost.host}\`.`
+      : 'Once the MR is published, run the pitot skill\'s review loop on it ("pitot loop"): `pitot review` from the worktree, then address its findings, committing and pushing each round on this branch as step 3.1 does. Nobody can answer questions here: when it says to ask the user (`spec` findings, `pitot login`), decide or stop, and report it in your final message instead.';
+
+  const mergeStep = !options.autoMerge
+    ? 'Do not merge the MR, nor enable auto-merge.'
+    : onHost
+      ? `The user asked for the MR to be merged. Once it is published ready (\`--ready\`), enable auto-merge yourself with \`python3 ${options.glabTask} merge --issue ${options.issueIid}\` from the worktree, after the pitot loop when it runs; it merges once the pipeline passes. Do not merge it any other way. A draft MR gets no auto-merge.`
+      : 'The user asked for the MR to be merged: do not merge it nor enable auto-merge yourself. Once your turn ends with the MR published ready, `/fire merge` runs by itself: it enables auto-merge, then closes this Rex tab once the MR merged.';
+
+  return { workersStep, reviewStep, mergeStep, pitotStep };
+}
+
+/**
+ * brief.md for an agent on a host: the section that tells what differs there, before the
+ * Authorization section. Added to the rendered brief rather than through placeholders, which a pi
+ * started before the change would not fill.
+ */
+export function withHostSection(brief: string, onHost: HostBrief, userCheckout: string): string {
+  const section = [
+    `## On the host ${onHost.host}`,
+    '',
+    `You run on the Rex host \`${onHost.host}\`, not on the user's machine, where the conversation above took`,
+    'place. The workspace above is on the host.',
+    '',
+    `- Paths of the user's machine in the conversation do not exist here. Those under \`${userCheckout}\``,
+    '  are the same files in your worktree; the others (other checkouts, env files, local databases,',
+    '  apps) may be missing. Bring what the task needs (a repository cloned into `~/src`, a tool',
+    '  installed under `~/.local`), and name in the MR description what you could not.',
+    '- The host\'s checkouts are under `~/src`, with no `~/.pi/src` agent clones. For a sibling',
+    '  repository, replace the three steps above with `test -d ~/src/<repo> || git clone',
+    '  <https-origin-url> ~/src/<repo>`, then `wt -C ~/src/<repo> switch <branch> --no-cd --yes < /dev/null`,',
+    '  then `uv pip install --no-deps -e <path>` with the path `git -C ~/src/<repo> worktree list` gives.',
+    '- The host has neither the user\'s agent definitions nor the `fire` extension: its subagent types are',
+    '  pi-subagents\' defaults (`general-purpose`, `Explore`, `Plan`), and `/fire` commands do not exist.',
+    '',
+  ].join('\n');
+
+  const at = brief.indexOf('\n## Authorization');
+  if (at < 0) throw new Error('fire template: brief.md has no Authorization section');
+
+  return `${brief.slice(0, at + 1)}${section}${brief.slice(at + 1)}`;
 }
 
 /**
@@ -237,6 +353,44 @@ function glabSkillDir(pi: ExtensionAPI): string {
 }
 
 /**
+ * Where an agent on a host is at, from its pane, found by its name, the branch: no pane, or no pi
+ * in it, is a stopped agent.
+ */
+export async function hostAgentState(host: string, branch: string): Promise<{ state: AgentState; excerpt?: string; pane?: Pane }> {
+  const pane = await findPane(REX_SESSION, (block) => block.label === branch, host);
+  if (!pane) return { state: 'stopped' };
+
+  const { state, excerpt } = readPane(await paneTail(pane.blockId, 80, host));
+
+  // A pi that ran no turn waits for input, as one that is done does.
+  return { state: state === 'exited' ? 'stopped' : state === 'idle' ? 'done' : state, excerpt, pane };
+}
+
+/**
+ * Wait for the pi launched on a host to take its brief: working on it, or done with it, the brief
+ * then shown in its pane. A forked pi shows the usage of the conversation it inherited before its
+ * first turn, so its state alone does not tell. Fails at once when pi exits, else on timeout, with
+ * what its pane shows.
+ */
+export async function confirmHostStart(host: string, block: string, brief: string, signal: AbortSignal | undefined): Promise<void> {
+  // A line of the brief as pi shows it, soft wraps joined.
+  const marker = brief.split('\n').find((line) => line.trim().length >= 20)?.trim().slice(0, 40) ?? brief.trim().slice(0, 40);
+  const deadline = Date.now() + HOST_START_TIMEOUT_MS;
+  let screen = '';
+  while (Date.now() < deadline) {
+    screen = await paneTail(block, Number.MAX_SAFE_INTEGER, host);
+    const { state } = readPane(screen);
+    if (state === 'working' || (state !== 'exited' && screen.includes(marker))) return;
+    if (state === 'exited' && (await paneExited(block, host))) break;
+
+    await sleep(1_000, undefined, { signal });
+  }
+
+  const tail = screen.split('\n').slice(-30).join('\n');
+  throw new Error(`the agent did not start on ${host}${Date.now() < deadline ? '' : ` within ${HOST_START_TIMEOUT_MS / 1000}s`}; its pane shows:\n${tail}`);
+}
+
+/**
  * The pane where a session is open. A pi started before panes were recorded has none until it
  * reloads: a fired agent is then found by its pane's name, its branch.
  */
@@ -261,14 +415,21 @@ async function confirmStart(sessionFile: string, block: string, signal: AbortSig
 }
 
 /** Where the agents of `fires` are at: their state, their MR on GitLab, and their last message. */
-async function pingFired(fires: readonly FireDetails[]): Promise<PingRow[]> {
+export async function pingFired(fires: readonly FireDetails[]): Promise<PingRow[]> {
   const { tabs } = await listTabs();
 
   return Promise.all(
     fires.map(async (fire): Promise<PingRow> => {
       // The report still comes without GitLab: the MR status is then left out.
-      const clone = dirname(fire.worktree).replace(/\.worktrees$/, '');
+      const clone = fire.clone ?? dirname(fire.worktree).replace(/\.worktrees$/, '');
       const mrStatus = await gitlabGet<Mr>(clone, `projects/:fullpath/merge_requests/${fire.mr}`).then(describeMr, () => undefined);
+
+      // Its session is on the host: what its pane shows stands for it.
+      if (fire.host) {
+        const { state, excerpt } = await hostAgentState(fire.host, fire.branch).catch(() => ({ state: 'stopped' as const, excerpt: `${fire.host} did not answer` }));
+
+        return { state, issue: fire.issue, issueTitle: fire.issueTitle, mr: fire.mr, mrUrl: fire.mrUrl, mrStatus, lastMessage: excerpt };
+      }
 
       // A pruned agent has no session left.
       const hasSession = existsSync(fire.sessionFile);
@@ -287,12 +448,46 @@ async function pingFired(fires: readonly FireDetails[]): Promise<PingRow[]> {
   );
 }
 
+// Listing the agents of hosts waits on each at most this long: an unreachable host is left out.
+const HOST_LIST_TIMEOUT_MS = 5_000;
+
+/**
+ * The agents running on the hosts of `rex hosts`: the tabs of their `ai-agents` session, named after
+ * a branch, with the state their pane shows. A host that does not answer is left out and told.
+ */
+export async function listHostAgents(): Promise<{ agents: FiredAgent[]; unreachable: string[] }> {
+  const hosts = await listHosts().catch(() => [] as string[]);
+  const unreachable: string[] = [];
+
+  const perHost = await Promise.all(
+    hosts.map(async (host) => {
+      try {
+        const { sessionId, tabs } = await listTabs(host, HOST_LIST_TIMEOUT_MS);
+
+        return await Promise.all(
+          tabs.map(async (tab): Promise<FiredAgent> => {
+            const { state } = await hostAgentState(host, tab.branch);
+
+            return { sessionFile: '', tab, state, repo: `@${host}`, branch: tab.branch, host, hostSessionId: sessionId };
+          }),
+        );
+      } catch {
+        unreachable.push(host);
+        return [];
+      }
+    }),
+  );
+
+  return { agents: perHost.flat(), unreachable };
+}
+
 /**
  * The fired agents of every clone, most recently active first: the sessions of their worktrees that
- * have a fire record, which leaves out those of subagents and of a pi started there by hand.
+ * have a fire record, which leaves out those of subagents and of a pi started there by hand. Then
+ * those of the hosts, whose sessions are not on this machine.
  */
-async function listFiredAgents(clones: string[]): Promise<{ agents: FiredAgent[]; sessionId?: string }> {
-  const { sessionId, tabs } = await listTabs();
+async function listFiredAgents(clones: string[]): Promise<{ agents: FiredAgent[]; sessionId?: string; unreachable: string[] }> {
+  const [{ sessionId, tabs }, onHosts] = await Promise.all([listTabs(), listHostAgents()]);
 
   const perClone = await Promise.all(
     clones.map(async (clone) => {
@@ -308,8 +503,9 @@ async function listFiredAgents(clones: string[]): Promise<{ agents: FiredAgent[]
       });
     }),
   );
+  const local = perClone.flat().sort((a, b) => (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0));
 
-  return { agents: perClone.flat().sort((a, b) => b.modified.getTime() - a.modified.getTime()), sessionId };
+  return { agents: [...local, ...onHosts.agents], sessionId, unreachable: onHosts.unreachable };
 }
 
 /**
@@ -395,7 +591,11 @@ export default function (pi: ExtensionAPI) {
   const watch = async (ctx: ExtensionContext) => {
     const { tabs } = await listTabs();
     for (const agent of watched.values()) {
-      const { state } = agentState(agent.sessionFile, agent.branch, tabs);
+      // An agent on a host marks no tab, its pi lacking this extension: its pane tells its state. A
+      // host that does not answer keeps the last state seen.
+      const { state } = agent.host
+        ? await hostAgentState(agent.host, agent.branch).catch(() => ({ state: agent.state ?? 'working' }))
+        : agentState(agent.sessionFile, agent.branch, tabs);
 
       const settled = state === 'done' || state === 'failed';
       if (settled && agent.state && state !== agent.state) {
@@ -433,6 +633,7 @@ export default function (pi: ExtensionAPI) {
       'fire: The agent inherits this conversation up to the user\'s request. Write `task` as a self-contained brief of the goal and what was settled. Set `review` and `autoMerge` only from what the user says.',
       'fire: By default the agent runs on Opus and implements the change itself; on Fable, only when the user asks for it, it delegates implementation to Opus subagents. Its work is reviewed by GPT Astra (fire.json). Set `model`, `workerModel` (or "none"), or `reviewer` only when the user asks for other models; their request overrides these defaults.',
       'fire: Once it returns, reply with the message its result prescribes, in that exact shape, and do not work on that task in this session.',
+      'fire: Set `host` only when the user names a Rex host to fire on, as in "fire on <host>", "/fire … on <host>", or "@<host>": the agent then runs there, its issue, branch, and MR still opened from here.',
     ],
     parameters: fireSchema,
     // Calls share the clone and the Rex session, which the first call may be creating.
@@ -462,12 +663,40 @@ export default function (pi: ExtensionAPI) {
       const handoffTemplate = readFileSync(HANDOFF_TEMPLATE_PATH, 'utf8');
 
       const skillDir = glabSkillDir(pi);
-      const glabTask = join(skillDir, 'scripts', 'glab_task.py');
       const progress = (text: string) => onUpdate?.({ content: [{ type: 'text', text }], details: undefined });
-
-      // Checked before anything is created on GitLab.
-      const [sessionExists] = await Promise.all([rexSessionExists(), runOrThrow('wt', ['--version'])]);
       const layout = await resolveRepo(params.repo, ctx.cwd, join(skillDir, 'references', 'projects.md'));
+
+      // On a host, the repository is the host's checkout ~/src/<name>, and the agent's tools are the
+      // host's: all checked, models included, before anything is created on GitLab.
+      const host = params.host?.trim() || undefined;
+      let onHost: (HostBrief & { home: string; repo: string; originUrl: string }) | undefined;
+      if (host) {
+        const hosts = await listHosts();
+        if (!hosts.includes(host)) throw new Error(`unknown Rex host "${host}": \`rex hosts\` lists ${hosts.join(', ') || 'none'}`);
+
+        progress(`Checking ${host}…`);
+        const name = basename(layout.userCheckout);
+        const probe = await probeHost(host, name, signal).catch((error: unknown) => {
+          throw new Error(`${host} did not answer through Rex: ${errorText(error)}`);
+        });
+
+        const missing = [!probe.tools.pi && 'pi', !probe.tools.wt && 'wt (Worktrunk)', !probe.glabTask && 'the glab skill', !probe.glabSignedIn && 'a glab sign-in'].filter(Boolean);
+        if (missing.length > 0) throw new Error(`${host} lacks ${missing.join(', ')}: fire there once it has them`);
+
+        for (const [role, ref] of [['agent', model], ['worker', workerModel], ['reviewer', reviewer]] as const) {
+          if (ref && !probe.models.includes(ref)) throw new Error(`${host} has no ${role} model ${ref} (\`pi --list-models\` there): sign in there, or name another model`);
+        }
+
+        const repo = `${probe.home}/src/${name}`;
+        if (probe.origin && originPath(probe.origin) !== originPath(layout.originUrl)) {
+          throw new Error(`${repo} on ${host} is a clone of ${probe.origin}, not of ${layout.originUrl}`);
+        }
+
+        onHost = { host, glabTask: probe.glabTask as string, hasPitot: Boolean(probe.tools.pitot && probe.hasPitotSkill), home: probe.home, repo, originUrl: httpsOrigin(layout.originUrl) };
+      }
+
+      const glabTask = onHost?.glabTask ?? join(skillDir, 'scripts', 'glab_task.py');
+      const [sessionExists] = await Promise.all([rexSessionExists(host), host ? undefined : runOrThrow('wt', ['--version'])]);
 
       if (!existsSync(layout.clone)) progress(`Cloning ${layout.originUrl} into ${layout.clone} (first fire in this repository)…`);
       await ensureClone(layout, layout.originUrl, signal);
@@ -489,38 +718,43 @@ export default function (pi: ExtensionAPI) {
       const branch = opened.branch.name;
 
       const request = findRequest(ctx.sessionManager.getBranch());
+      const clone = onHost?.repo ?? layout.clone;
       let worktree: string | undefined;
       let setupFailure: string | undefined;
       let sessionFile: string | undefined;
       let tab: { window: string; block: string } | undefined;
+      // On a host: the fork made here, before its copy there becomes `sessionFile`.
+      let forkDir: string | undefined;
 
       try {
-        progress(`Fetching origin and creating the worktree of ${branch}…`);
-        await runOrThrow('git', ['-C', layout.clone, 'fetch', '--quiet', '--prune', 'origin'], { timeoutMs: LONG_TIMEOUT_MS, signal });
-        ({ worktree, setupFailure } = await createWorktree(layout.clone, branch, signal));
+        progress(`Fetching origin and creating the worktree of ${branch}${host ? ` on ${host}` : ''}…`);
+        if (onHost) {
+          ({ worktree, setupFailure } = await createHostWorktree(onHost.host, onHost.repo, branch, onHost.originUrl, `${onHost.home}/${HOST_FIRED_DIR}`, signal));
+        } else {
+          await runOrThrow('git', ['-C', layout.clone, 'fetch', '--quiet', '--prune', 'origin'], { timeoutMs: LONG_TIMEOUT_MS, signal });
+          ({ worktree, setupFailure } = await createWorktree(layout.clone, branch, signal));
+        }
 
         signal?.throwIfAborted();
-        const entry = { worktree, clone: layout.clone, issue: opened.issue.iid, branch, autoMerge: params.autoMerge ?? false };
-        sessionFile = forkSession(parentFile, request, entry, branch);
+        const entry = { worktree, clone, issue: opened.issue.iid, branch, autoMerge: params.autoMerge ?? false };
+        if (onHost) {
+          // Forked here with the same cut as a local fire, then copied: the host's pi forks the copy
+          // into a session of its own.
+          forkDir = mkdtempSync(join(tmpdir(), 'fire-fork-'));
+          const fork = forkSession(parentFile, request, entry, branch, forkDir);
+          sessionFile = `${onHost.home}/${HOST_FIRED_DIR}/${basename(fork)}`;
+          progress(`Copying the session to ${host}…`);
+          await copyToHost(onHost.host, fork, sessionFile);
+        } else {
+          sessionFile = forkSession(parentFile, request, entry, branch);
+        }
 
-        const reviewStep = !reviewer
-          ? 'The user asked for no review: skip this step.'
-          : `Run a \`reviewer\` subagent with thinking \`high\` and the model \`${reviewer}\`. Give it the issue, the diff to review, and the checks already run. Fix the findings you confirm, rerun the reviewer once if the fixes are substantial, and keep each dismissed finding with its reason for the MR description.`;
-        const workersStep = !workerModel
-          ? 'Implement the change yourself.'
-          : `Orchestrate rather than write the code yourself: plan the change, then delegate its implementation, in scoped and self-contained parts, to \`general-purpose\` subagents with the model \`${workerModel}\`, authorized to edit. Keep your own context for planning, integration, and verification, and check their actual changes.`;
-        // pitot reviews the pushed MR: it follows the pre-push review, and is skipped along with it.
-        const pitotStep = !reviewer
-          ? 'The user asked for no review: skip this step.'
-          : 'Once the MR is published, run the pitot skill\'s review loop on it ("pitot loop"): `pitot review` from the worktree, then address its findings, committing and pushing each round on this branch as step 3.1 does. Nobody can answer questions here: when it says to ask the user (`spec` findings, `pitot login`), decide or stop, and report it in your final message instead.';
-        const mergeStep = params.autoMerge
-          ? 'The user asked for the MR to be merged: do not merge it nor enable auto-merge yourself. Once your turn ends with the MR published ready, `/fire merge` runs by itself: it enables auto-merge, then closes this Rex tab once the MR merged.'
-          : 'Do not merge the MR, nor enable auto-merge.';
-        const brief = renderTemplate(readFileSync(BRIEF_TEMPLATE_PATH, 'utf8'), {
+        const steps = briefSteps({ reviewer, workerModel, autoMerge: params.autoMerge ?? false, glabTask, issueIid: opened.issue.iid, onHost });
+        const rendered = renderTemplate(readFileSync(BRIEF_TEMPLATE_PATH, 'utf8'), {
           request: requestText(request),
           task: params.task.trim(),
           worktree,
-          clone: layout.clone,
+          clone,
           userCheckout: layout.userCheckout,
           issue: `#${opened.issue.iid} "${opened.issue.title}", ${opened.issue.web_url}`,
           issueIid: String(opened.issue.iid),
@@ -530,10 +764,7 @@ export default function (pi: ExtensionAPI) {
           setup: setupFailure
             ? `the worktree's pre-start hooks (env files, venv) failed. Fix the environment before anything else:\n\n  \`\`\`text\n${setupFailure.replace(/^/gm, '  ')}\n  \`\`\``
             : "the worktree's pre-start hooks (env files, venv) succeeded.",
-          workersStep,
-          reviewStep,
-          mergeStep,
-          pitotStep,
+          ...steps,
           // The fixed head of the agent's final message: the same three lines, in this order, on every run.
           mrLine: `⎇ [!${opened.mr.iid}](${opened.mr.web_url})  <ready | draft: why>`,
           issueLine: `◇ [#${opened.issue.iid}](${opened.issue.web_url})  ${opened.issue.title}`,
@@ -541,26 +772,41 @@ export default function (pi: ExtensionAPI) {
             ? '● auto-merge · merges when the pipeline on <short sha> passes'
             : '○ no auto-merge · waiting for your review',
         });
+        const brief = onHost ? withHostSection(rendered, onHost, layout.userCheckout) : rendered;
 
         signal?.throwIfAborted();
-        progress(`Opening the Rex tab ${REX_SESSION} › ${branch}…`);
-        tab = await openRexTab(branch, worktree, piCommand(sessionFile, model, pi.getThinkingLevel(), brief), sessionExists);
-        await confirmStart(sessionFile, tab.block, signal);
+        progress(`Opening the Rex tab ${host ? `${host} › ` : ''}${REX_SESSION} › ${branch}…`);
+        const thinking = pi.getThinkingLevel();
+        if (onHost) {
+          tab = await openRexTab(branch, worktree, hostPiCommand(sessionFile, model, thinking, brief), sessionExists, onHost.host);
+          await confirmHostStart(onHost.host, tab.block, brief, signal);
+        } else {
+          tab = await openRexTab(branch, worktree, piCommand(sessionFile, model, thinking, brief), sessionExists);
+          await confirmStart(sessionFile, tab.block, signal);
+        }
       } catch (error: unknown) {
         // The agent did not start: close its tab first, so that a slow pi cannot start in the worktree
         // being removed, then remove its session and worktree, so that a retry starts clean.
-        if (tab) await closeTabs([tab.window]);
-        if (sessionFile) for (const file of [sessionFile, `${sessionFile}.fire.json`]) rmSync(file, { force: true });
-        if (worktree) await run('git', ['-C', layout.clone, 'worktree', 'remove', '--force', worktree]);
+        if (tab) await closeTabs([tab.window], host);
+        if (onHost) {
+          // With the session the host's pi may have forked into the worktree's session directory there.
+          const forked = worktree && sessionDirOf(worktree, `${onHost.home}/.pi/agent`);
+          if (worktree) await removeHostWorktree(onHost.host, onHost.repo, worktree, [sessionFile, forked].filter((path): path is string => Boolean(path)));
+        } else {
+          if (sessionFile) for (const file of [sessionFile, `${sessionFile}.fire.json`]) rmSync(file, { force: true });
+          if (worktree) await run('git', ['-C', layout.clone, 'worktree', 'remove', '--force', worktree]);
+        }
         if (signal?.aborted) throw error;
 
         // The issue, its branch, and its MR stay: a retry with `newIssue` would create them again.
         throw new Error(
           `${errorText(error)}\nIssue #${opened.issue.iid}, its branch, and MR !${opened.mr.iid} exist (${opened.issue.web_url}): once fixed, call again with \`issue: ${opened.issue.iid}\`, not \`newIssue\`.`,
         );
+      } finally {
+        if (forkDir) rmSync(forkDir, { recursive: true, force: true });
       }
 
-      watched.set(branch, { branch, sessionFile, state: 'working' });
+      watched.set(branch, { branch, sessionFile, host, state: 'working' });
       startWatching(ctx);
 
       const modelId = (ref: string) => ref.slice(ref.indexOf('/') + 1);
@@ -571,12 +817,12 @@ export default function (pi: ExtensionAPI) {
         issueIid: String(opened.issue.iid),
         issueTitle: opened.issue.title,
         issueUrl: opened.issue.web_url,
-        rexSession: REX_SESSION,
+        rexSession: host ? `${host} › ${REX_SESSION}` : REX_SESSION,
         branch,
         models: [modelId(model), `workers ${workerModel ? modelId(workerModel) : 'none'}`, `review ${reviewer ? modelId(reviewer) : 'none'}`].join(', '),
         mergeLine: params.autoMerge ? '● auto-merge · once the agent publishes the MR' : '○ no auto-merge · the MR will wait for your review',
         setupLine: setupFailure ? '\n⚠ worktree setup failed · the agent fixes its environment first' : '',
-        sessionFile,
+        sessionFile: host ? `${sessionFile}, on ${host}, forked into a session of the worktree there` : sessionFile,
       });
       const details: FireDetails = {
         issue: opened.issue.iid,
@@ -592,6 +838,7 @@ export default function (pi: ExtensionAPI) {
         review,
         autoMerge: params.autoMerge ?? false,
         setupFailure,
+        ...(host && { host, clone: layout.clone }),
       };
 
       return { content: [{ type: 'text', text: handoff.trim() }], details };
@@ -603,7 +850,7 @@ export default function (pi: ExtensionAPI) {
       // A failure or a progress update: no details yet.
       if (!details?.mrUrl) return new Text(text, 0, 0);
 
-      const options = [`review ${details.review}`, details.autoMerge && 'auto-merge', details.setupFailure && 'setup failed'].filter(Boolean).join(', ');
+      const options = [details.host && `on ${details.host}`, `review ${details.review}`, details.autoMerge && 'auto-merge', details.setupFailure && 'setup failed'].filter(Boolean).join(', ');
       const summary = [
         `${theme.fg(details.setupFailure ? 'warning' : 'success', '✓')} fired ${theme.fg('accent', `${details.repo} #${details.issue}`)} ${details.issueTitle} ${theme.fg('dim', `(${options})`)}`,
         `  ${theme.fg('muted', 'MR')} ${details.mrUrl}`,
@@ -769,6 +1016,20 @@ export default function (pi: ExtensionAPI) {
 
         const fire = choice === SWITCH_TO_PARENT ? undefined : fires[labels.indexOf(choice) - (fired ? 1 : 0)];
         const name = fire ? `#${fire.issue} ${fire.issueTitle}` : 'The session that fired this one';
+
+        if (fire?.host) {
+          const { pane } = await hostAgentState(fire.host, fire.branch);
+          if (!pane) {
+            ctx.ui.notify(`${name}: no tab named ${fire.branch} in ${fire.host} › ${REX_SESSION}`, 'warning');
+            return;
+          }
+
+          const shown = await focusPane(pane, fire.host);
+          if (!shown) ctx.ui.notify(`${name} is focused in ${fire.host} › ${REX_SESSION}: switch to it in Rex. For /fire to switch itself, connect Rex to ${fire.host} and turn on Remote Control there.`, 'info');
+
+          return;
+        }
+
         const targetSession = fire ? fire.sessionFile : ctx.sessionManager.getHeader()?.parentSession;
         const pane = targetSession && (await paneOfSession(targetSession));
         if (!pane) {
@@ -796,10 +1057,16 @@ export default function (pi: ExtensionAPI) {
 
       if (command.kind === 'prune') {
         await pruneFired(clones, ctx);
+
+        // Their worktrees and tabs are on the hosts, out of this machine's git and Rex session.
+        const hosts = await listHosts().catch(() => [] as string[]);
+        if (hosts.length > 0) ctx.ui.notify(`Agents on ${hosts.join(', ')} are not pruned from here: close their tab and \`wt remove\` their worktree there`, 'info');
+
         return;
       }
 
-      const { agents, sessionId } = await listFiredAgents(clones);
+      const { agents, sessionId, unreachable } = await listFiredAgents(clones);
+      if (unreachable.length > 0) ctx.ui.notify(`Not listed, not answering: ${unreachable.join(', ')}`, 'warning');
       if (agents.length === 0) {
         ctx.ui.notify('No fired agent session', 'info');
         return;
@@ -810,6 +1077,13 @@ export default function (pi: ExtensionAPI) {
       if (choice === undefined) return;
 
       const agent = agents[labels.indexOf(choice)];
+      if (agent.host && agent.tab && agent.hostSessionId) {
+        const shown = await jumpToTab(agent.hostSessionId, agent.tab.windowId, agent.host);
+        if (!shown) ctx.ui.notify(`${agent.branch} is now the active tab of ${agent.host} › ${REX_SESSION}: switch to it in Rex. For /fire to switch itself, connect Rex to ${agent.host} and turn on Remote Control there.`, 'info');
+
+        return;
+      }
+
       if (!agent.pid) {
         await ctx.switchSession(agent.sessionFile);
         return;
@@ -891,7 +1165,7 @@ export default function (pi: ExtensionAPI) {
     const sessionFile = ctx.sessionManager.getSessionFile();
 
     // The agents this session fired: their count comes back in the footer after a reload or a resume.
-    for (const fire of ownFires(branch)) watched.set(fire.branch, { branch: fire.branch, sessionFile: fire.sessionFile });
+    for (const fire of ownFires(branch)) watched.set(fire.branch, { branch: fire.branch, sessionFile: fire.sessionFile, host: fire.host });
     startWatching(ctx);
 
     // An interactive pi only: a subagent runs in its parent's pane, which is not its own to claim.
