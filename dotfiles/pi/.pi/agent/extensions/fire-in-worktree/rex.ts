@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { failure, LONG_TIMEOUT_MS, run, runOrThrow, type RunOptions, type RunResult } from './exec.ts';
+import { linkedWorktrees } from './repo.ts';
 
 export const REX_SESSION = 'ai-agents';
 
@@ -225,10 +226,12 @@ export async function paneTail(blockId: string, lines = 30, host?: string): Prom
 
 /**
  * The command of a fired agent's tab on a host: Rex runs it through the login shell's environment,
- * which holds the host's exports, so no interactive shell wraps it.
+ * which holds the host's exports, so no interactive shell wraps it. `--approve` answers pi's
+ * project trust question, which nobody is there to answer: the worktree is of a checkout whose
+ * origin the fire checked against the user's own repository.
  */
 export function hostPiCommand(sessionFile: string, model: string, thinking: string, brief: string): string[] {
-  return ['nice', '-n', '10', 'pi', '--fork', sessionFile, '--model', model, '--thinking', thinking, '--', brief];
+  return ['nice', '-n', '10', 'pi', '--approve', '--fork', sessionFile, '--model', model, '--thinking', thinking, '--', brief];
 }
 
 /** The labels of the hosts this machine connects to (`rex hosts`). */
@@ -434,4 +437,159 @@ export async function createHostWorktree(
 /** Remove what a fire created on a host for an agent that did not start: its worktree and files. */
 export async function removeHostWorktree(host: string, repo: string, worktree: string, paths: string[]): Promise<void> {
   await runOnHost(host, 'git -C "$1" worktree remove --force "$2"; shift 2; rm -rf "$@"', [repo, worktree, ...paths]).catch(() => undefined);
+}
+
+/** What a host tells of its fired agents, in one script: see `hostFiredWorktrees`. */
+export interface HostListing {
+  home: string;
+  /** The sessions copied there by a fire, with the worktree each was forked into, its `cwd`. */
+  copies: { sessionFile: string; worktree: string }[];
+  /** The checkouts of `~/src` there, with their origin and linked worktrees. */
+  repos: { path: string; origin: string; worktrees: { path: string; branch?: string }[] }[];
+  tabs: Tab[];
+}
+
+// $1: the directory of copied sessions, under the home. A section per copied session (its header
+// line), per checkout of ~/src (its origin, then its worktrees), then the tabs of the agents' session:
+// none without that session, `unreadable` when it exists and its tabs cannot be listed.
+const HOST_LISTING_SCRIPT = `
+printf 'home=%s\\n' "$HOME"
+for file in "$HOME/$1"/*.jsonl; do
+  [ -f "$file" ] || continue
+  printf '== copy %s\\n' "$file"
+  head -n 1 "$file"
+  echo
+done
+for repo in "$HOME"/src/*; do
+  [ -d "$repo/.git" ] || continue
+  printf '== repo %s\\n' "$repo"
+  git -C "$repo" remote get-url origin 2>/dev/null || echo
+  git -C "$repo" worktree list --porcelain
+done
+echo '== tabs'
+rex window ls -s ${REX_SESSION} --json 2>/dev/null || { rex ls --json | grep -q '"${REX_SESSION}"' && echo unreadable; }
+true
+`;
+
+export function parseHostListing(output: string): HostListing {
+  const [head, ...sections] = output.split(/^== /m);
+  const home = /^home=(.+)$/m.exec(head)?.[1]?.trim();
+  if (!home) throw new Error(`unexpected listing output:\n${output.slice(0, 500)}`);
+
+  const listing: HostListing = { home, copies: [], repos: [], tabs: [] };
+  for (const section of sections) {
+    const [title, ...body] = section.split('\n');
+    const kind = title.slice(0, title.indexOf(' ') < 0 ? undefined : title.indexOf(' '));
+    const path = title.slice(kind.length + 1);
+
+    if (kind === 'copy') {
+      try {
+        const { cwd } = JSON.parse(body[0]) as { cwd?: string };
+        if (cwd) listing.copies.push({ sessionFile: path, worktree: cwd });
+      } catch {
+        // Not a session header: a file being written, or not pi's.
+      }
+    } else if (kind === 'repo') {
+      listing.repos.push({ path, origin: body[0].trim(), worktrees: linkedWorktrees(body.slice(1).join('\n').trim(), path) });
+    } else if (kind === 'tabs' && body.join('\n').trim()) {
+      // Its tabs must be known: a tab left open would keep a pi in the worktree being removed.
+      let windows: { label: string; window_id: string }[];
+      try {
+        windows = (JSON.parse(body.join('\n')) as { windows?: { label: string; window_id: string }[] }).windows ?? [];
+      } catch {
+        throw new Error(`the tabs of ${REX_SESSION} could not be read`);
+      }
+      listing.tabs = windows.map((window) => ({ windowId: window.window_id, ...parseTabLabel(window.label) }));
+    }
+  }
+
+  return listing;
+}
+
+/** List what a host tells of its fired agents, `firedDir` being where fires copy sessions there. */
+export async function listHostWorktrees(host: string, firedDir: string): Promise<HostListing> {
+  return parseHostListing(await runOnHostOrThrow(host, HOST_LISTING_SCRIPT, [firedDir]));
+}
+
+export interface HostWorktree {
+  repo: string;
+  origin: string;
+  worktree: string;
+  branch: string;
+  /** The sessions copied for it by fires, which its pi forked from. */
+  copies: string[];
+}
+
+/**
+ * The fired agents' worktrees of a host. A worktree of a checkout under `~/src` there is a fired
+ * agent's when a session that a fire copied to `~/.pi/fire/` names it as its `cwd`, which outlives its
+ * tab. The user's own worktrees and other tools' (T3 Code) have no such copy, and a tab's name is no
+ * proof, as any tab can be named after a branch. A detached worktree has no MR to tell it done.
+ */
+export function hostFiredWorktrees(listing: HostListing): HostWorktree[] {
+  return listing.repos.flatMap((repo) =>
+    repo.worktrees.flatMap((worktree) => {
+      const copies = listing.copies.filter((copy) => copy.worktree === worktree.path).map((copy) => copy.sessionFile);
+      if (copies.length === 0 || !worktree.branch) return [];
+
+      return [{ repo: repo.path, origin: repo.origin, worktree: worktree.path, branch: worktree.branch, copies }];
+    }),
+  );
+}
+
+// $1: the tabs to close. Then per agent: its checkout, branch, session directory, the count of its
+// copied sessions, and those. wt keeps an unmerged branch and refuses a worktree with changes: the
+// agent is then kept, with wt's last line. Rex keeps a session whose last tab closed: it is killed.
+const HOST_REMOVAL_SCRIPT = `
+[ -z "$1" ] || rex window close -s ${REX_SESSION} $1 >/dev/null 2>&1
+shift
+listing=$(rex window ls -s ${REX_SESSION} --json 2>/dev/null) && ! printf '%s' "$listing" | grep -q '"window_id"' && rex kill ${REX_SESSION} >/dev/null 2>&1
+while [ $# -ge 4 ]; do
+  repo=$1 branch=$2 sessions=$3 count=$4
+  shift 4
+  if output=$(wt -C "$repo" remove "$branch" --yes --foreground 2>&1 < /dev/null); then
+    while [ "$count" -gt 0 ]; do
+      rm -f "$1" "$1".*
+      for file in "$sessions"/*.jsonl; do
+        [ -f "$file" ] && head -n 1 "$file" | grep -qF "\\"parentSession\\":\\"$1\\"" && rm -f "$file" "$file".*
+      done
+      shift
+      count=$((count - 1))
+    done
+    rmdir "$sessions" 2>/dev/null
+    printf 'removed %s\\n' "$branch"
+  else
+    shift "$count"
+    printf 'kept %s\\t%s\\n' "$branch" "$(printf '%s' "$output" | tail -n 1)"
+  fi
+done
+`;
+
+/** What the removal script did per branch: removed, or kept with wt's reason. */
+export function parseRemovals(output: string): { removed: string[]; kept: { branch: string; reason: string }[] } {
+  const removed: string[] = [];
+  const kept: { branch: string; reason: string }[] = [];
+  for (const line of output.split('\n')) {
+    if (line.startsWith('removed ')) removed.push(line.slice('removed '.length));
+    if (line.startsWith('kept ')) {
+      const [branch, reason = ''] = line.slice('kept '.length).split('\t');
+      kept.push({ branch, reason: reason.trim() });
+    }
+  }
+
+  return { removed, kept };
+}
+
+/**
+ * Prune fired agents on a host: close their tabs, then `wt remove` each worktree and, once removed,
+ * delete its copied sessions and the sessions its pi forked from them, in `sessionDir`.
+ */
+export async function removeHostAgents(
+  host: string,
+  windowIds: string[],
+  agents: { repo: string; branch: string; sessionDir: string; copies: string[] }[],
+): Promise<ReturnType<typeof parseRemovals>> {
+  const args = [windowIds.join(' '), ...agents.flatMap((agent) => [agent.repo, agent.branch, agent.sessionDir, String(agent.copies.length), ...agent.copies])];
+
+  return parseRemovals(await runOnHostOrThrow(host, HOST_REMOVAL_SCRIPT, args, { timeoutMs: LONG_TIMEOUT_MS }));
 }

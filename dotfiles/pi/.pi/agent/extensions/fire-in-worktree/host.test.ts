@@ -1,7 +1,22 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { agentLabels, briefSteps, hostPiCommand, httpsOrigin, parseFireArgs, parseHostProbe, readPane, renderTemplate, rexArgs, withHostSection } from './index.ts';
+import {
+  agentLabels,
+  briefSteps,
+  hostFiredWorktrees,
+  hostPiCommand,
+  httpsOrigin,
+  parseFireArgs,
+  parseHostListing,
+  parseHostProbe,
+  parseRemovals,
+  pruneLabel,
+  readPane,
+  renderTemplate,
+  rexArgs,
+  withHostSection,
+} from './index.ts';
 
 const RULE = '─'.repeat(80);
 const footer = '/tmp\n↑16k ↓27 $0.002 (sub) 5.9%/272k (auto)           (openai-codex) gpt-6-luna • low';
@@ -19,6 +34,7 @@ test('an agent on a host forks the copied session, the brief last, without an in
     '-n',
     '10',
     'pi',
+    '--approve',
     '--fork',
     '/home/u/.pi/fire/s.jsonl',
     '--model',
@@ -152,4 +168,89 @@ test('/fire keeps the host in the task, for the model to read', () => {
 
 test('an agent on a host is listed without a session date', () => {
   assert.deepEqual(agentLabels([{ state: 'working', repo: '@box', branch: '12-fix' }]), ['● working  ·  @box  ·  12-fix']);
+});
+
+const listingOutput = [
+  'home=/home/u',
+  '== copy /home/u/.pi/fire/2026_a.jsonl',
+  '{"type":"session","id":"a","cwd":"/home/u/src/zefire.12-fix","parentSession":"/Users/me/s.jsonl"}',
+  '',
+  '== copy /home/u/.pi/fire/2026_b.jsonl',
+  'not json',
+  '',
+  '== repo /home/u/src/zefire',
+  'https://gitlab.com/renewex/backend/zefire.git',
+  'worktree /home/u/src/zefire',
+  'HEAD 1',
+  'branch refs/heads/master',
+  '',
+  'worktree /home/u/src/zefire.12-fix',
+  'HEAD 2',
+  'branch refs/heads/12-fix',
+  '',
+  'worktree /home/u/src/zefire.mine',
+  'HEAD 3',
+  'branch refs/heads/mine',
+  '',
+  '== repo /home/u/src/notes',
+  '',
+  'worktree /home/u/src/notes',
+  'HEAD 4',
+  'branch refs/heads/main',
+  '',
+  '== tabs',
+  '{"session_id":"s","windows":[{"window_id":"w1","label":"✓ 12-fix"},{"window_id":"w2","label":"mine"}]}',
+  '',
+].join('\n');
+
+test("a host's listing tells its copied sessions, checkouts with their worktrees, and agents' tabs", () => {
+  assert.deepEqual(parseHostListing(listingOutput), {
+    home: '/home/u',
+    copies: [{ sessionFile: '/home/u/.pi/fire/2026_a.jsonl', worktree: '/home/u/src/zefire.12-fix' }],
+    repos: [
+      {
+        path: '/home/u/src/zefire',
+        origin: 'https://gitlab.com/renewex/backend/zefire.git',
+        worktrees: [
+          { path: '/home/u/src/zefire.12-fix', branch: '12-fix' },
+          { path: '/home/u/src/zefire.mine', branch: 'mine' },
+        ],
+      },
+      { path: '/home/u/src/notes', origin: '', worktrees: [] },
+    ],
+    tabs: [
+      { windowId: 'w1', branch: '12-fix', state: 'done' },
+      { windowId: 'w2', branch: 'mine', state: 'working' },
+    ],
+  });
+
+  assert.deepEqual(parseHostListing('home=/home/u\n== tabs\n').tabs, []);
+  assert.throws(() => parseHostListing('home=/home/u\n== tabs\nunreadable\n'), /tabs of ai-agents could not be read/);
+  assert.throws(() => parseHostListing('sh: rex: not found'), /unexpected listing output/);
+});
+
+test('only a worktree a fire copied a session for is a fired agent, a tab named after it is no proof', () => {
+  assert.deepEqual(hostFiredWorktrees(parseHostListing(listingOutput)), [
+    { repo: '/home/u/src/zefire', origin: 'https://gitlab.com/renewex/backend/zefire.git', worktree: '/home/u/src/zefire.12-fix', branch: '12-fix', copies: ['/home/u/.pi/fire/2026_a.jsonl'] },
+  ]);
+
+  const detached = parseHostListing(listingOutput.replace('branch refs/heads/12-fix', 'detached'));
+  assert.deepEqual(hostFiredWorktrees(detached), []);
+});
+
+test("the removal on a host tells each branch removed, or kept with wt's reason", () => {
+  assert.deepEqual(parseRemovals('removed 12-fix\nkept 13-wip\tworktree has uncommitted changes\nnoise\n'), {
+    removed: ['12-fix'],
+    kept: [{ branch: '13-wip', reason: 'worktree has uncommitted changes' }],
+  });
+});
+
+test("/fire prune's confirmation marks an agent on a host, as /fire list does", () => {
+  assert.deepEqual(
+    [
+      { repo: 'zefire', branch: '12-fix', state: 'merged' },
+      { repo: 'zefire', branch: '13-fix', state: 'closed', host: 'box' },
+    ].map(pruneLabel),
+    ['zefire · 12-fix (merged)', '@box · zefire · 13-fix (closed)'],
+  );
 });

@@ -712,8 +712,8 @@ Following it: the handoff's `▸ Rex` line names the host. `/fire ping`, the foo
 notifications read its state and last paragraph from its pane, its session being on the host. `/fire
 switch` and `/fire list` (which also lists the tabs of `ai-agents` on each host that answers within
 5 s) focus its tab through Rex; showing it in the app needs Remote Control on in Rex's settings, as
-for a local session. `/fire prune`, `/fire self-close`, and `/fire merge` stay local: an agent on a
-host is pruned there, by closing its tab and running `wt remove`.
+for a local session. `/fire prune` prunes it from here (see below); `/fire self-close` and `/fire
+merge` stay local.
 
 The list shows each agent's state (working, done, failed, or stopped once its pi exited), repository,
 branch, and MR state. Picking a running agent makes its tab the active one of `ai-agents` and shows
@@ -724,6 +724,15 @@ without it, switch to the session yourself. Picking a stopped agent opens its se
 every fired agent whose MR is merged or closed, in every repository. MR states come from one GitLab
 GraphQL query per repository; a repository whose worktrees or MRs cannot be read is reported and
 skipped, the others pruned.
+
+It prunes the agents of every host of `rex hosts` in the same list and confirmation, marked `@host`.
+One script per host lists the worktrees of its checkouts under `~/src`, the sessions under
+`~/.pi/fire/`, and the tabs of its `ai-agents`; MR states are read from here. A worktree there is a
+fired agent's only when a session a fire copied to `~/.pi/fire/` has it as its `cwd`: the user's own
+worktrees and other tools' (T3 Code) are never touched, even when a tab bears their branch's name. A
+second script closes the tabs, runs `wt remove` (same semantics as here, a refusal reported as kept
+with wt's reason), then deletes the copied session and the session pi forked from it there, and kills
+an `ai-agents` session left without tabs. A host that does not answer is reported and skipped.
 
 `/fire self-close`, run in a fired agent's session, fetches the state of its MR from GitLab and, when
 it is merged or closed, closes the Rex pane the agent runs in, ending its pi. The worktree stays:

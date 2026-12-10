@@ -52,6 +52,11 @@ export function agentLabels(rows: readonly AgentRow[]): string[] {
   });
 }
 
+/** A line of `/fire prune`'s confirmation: an agent on a host is marked with it, as `/fire list` does. */
+export function pruneLabel(row: { host?: string; repo: string; branch: string; state?: string }): string {
+  return [row.host && `@${row.host}`, row.repo, `${row.branch} (${row.state})`].filter(Boolean).join(' · ');
+}
+
 export const SWITCH_TO_PARENT = '↑ the session that fired this one';
 
 /**

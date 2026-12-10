@@ -14,7 +14,7 @@
  * `/fire <task>` is a shortcut for "fire in wt: <task>", and `/fire run` fires what the conversation
  * settled. `/fire` (or `/fire list`) lists the fired agents of every repository, then jumps to the Rex
  * tab of a running one or opens the session of a stopped one. `/fire prune` closes and removes those
- * whose MR is merged or closed. `/fire ping` adds to the conversation where the agents fired from this
+ * whose MR is merged or closed, here and on the Rex hosts. `/fire ping` adds to the conversation where the agents fired from this
  * session are at (state, MR, pipeline, last message), so that the session can pilot them. `/fire switch`
  * moves the Rex focus between a session and the agents it fired: to the pane of one of them, picked
  * in a list, or straight to the pane of the session that fired this one. `/fire self-close`, in a fired
@@ -39,19 +39,21 @@ import { Text } from '@earendil-works/pi-tui';
 import { Type } from 'typebox';
 import { loadConfig, reviewersFor, type Review } from './config.ts';
 import { errorText, LONG_TIMEOUT_MS, run, runOrThrow } from './exec.ts';
-import { describeMr, gitlabGet, mrStates, type Mr } from './gitlab.ts';
+import { describeMr, gitlabGet, mrStates, originMrStates, type Mr } from './gitlab.ts';
 import { createMergeWatch, type MergeWatch } from './merge-watch.ts';
 import { agentClones, createWorktree, ensureClone, httpsOrigin, isTrustedClone, listLinkedWorktrees, originPath, resolveRepo } from './repo.ts';
-import { agentLabels, agentState, firedStatus, pingReport, switchLabels, SWITCH_TO_PARENT, type AgentRow, type AgentState, type PingRow } from './report.ts';
+import { agentLabels, agentState, firedStatus, pingReport, pruneLabel, switchLabels, SWITCH_TO_PARENT, type AgentRow, type AgentState, type PingRow } from './report.ts';
 import {
   closeTabs,
   copyToHost,
   createHostWorktree,
   findPane,
   focusPane,
+  hostFiredWorktrees,
   hostPiCommand,
   jumpToTab,
   listHosts,
+  listHostWorktrees,
   listTabs,
   openRexTab,
   ownPane,
@@ -59,6 +61,7 @@ import {
   paneTail,
   probeHost,
   readPane,
+  removeHostAgents,
   removeHostWorktree,
   REX_SESSION,
   rexSessionExists,
@@ -508,47 +511,137 @@ async function listFiredAgents(clones: string[]): Promise<{ agents: FiredAgent[]
   return { agents: [...local, ...onHosts.agents], sessionId, unreachable: onHosts.unreachable };
 }
 
-/**
- * Close the tab and remove the worktree of every fired agent whose MR is merged or closed. A clone
- * whose worktrees or MRs cannot be read is skipped and told, the others pruned.
- */
-async function pruneFired(clones: string[], ctx: ExtensionCommandContext): Promise<void> {
-  ctx.ui.notify(`Checking the MRs of the fired worktrees of ${clones.map((clone) => basename(clone)).join(', ')}…`, 'info');
-  const skipped: string[] = [];
-  const perClone = await Promise.all(
-    clones.map(async (clone) => {
-      try {
-        const branches = (await listLinkedWorktrees(clone)).flatMap((worktree) => (worktree.branch ? [worktree.branch] : []));
-        const states = branches.length > 0 ? await mrStates(clone, branches) : new Map<string, string>();
+/** A fired agent's worktree `/fire prune` looks at: of a clone here, or of a checkout on a host. */
+interface PruneCandidate {
+  repo: string;
+  branch: string;
+  state?: string;
+  /** Here, the agent clone; on a host, the checkout there. */
+  clone: string;
+  host?: string;
+  /** On a host: the worktree there, and the sessions fires copied for it. */
+  worktree?: string;
+  copies?: string[];
+}
 
-        return branches.map((branch) => ({ clone, branch, state: states.get(branch) }));
-      } catch (error: unknown) {
-        skipped.push(`${basename(clone)}: ${errorText(error).split('\n')[0]}`);
-        return [];
-      }
+/**
+ * The fired agents' worktrees of a host, with their MR state read from here, GitLab staying on this
+ * machine, and the host's home and agents' tabs: one script on the host.
+ */
+async function hostPruneCandidates(host: string): Promise<{ candidates: PruneCandidate[]; home: string; tabs: Tab[] }> {
+  const listing = await listHostWorktrees(host, HOST_FIRED_DIR);
+  const worktrees = hostFiredWorktrees(listing);
+
+  const perOrigin = await Promise.all(
+    [...new Set(worktrees.map((worktree) => worktree.origin))].map(async (origin) => {
+      const ofOrigin = worktrees.filter((worktree) => worktree.origin === origin);
+      const states = await originMrStates(origin, [...new Set(ofOrigin.map((worktree) => worktree.branch))]);
+
+      return ofOrigin.map(
+        (worktree): PruneCandidate => ({ repo: basename(worktree.repo), branch: worktree.branch, state: states.get(worktree.branch), clone: worktree.repo, host, worktree: worktree.worktree, copies: worktree.copies }),
+      );
     }),
   );
+
+  return { candidates: perOrigin.flat(), home: listing.home, tabs: listing.tabs };
+}
+
+/**
+ * Close the tab and remove the worktree of every fired agent whose MR is merged or closed, here and
+ * on the hosts of `rex hosts`, after one confirmation. A clone whose worktrees or MRs cannot be read,
+ * or a host that does not answer, is skipped and told, the others pruned.
+ */
+async function pruneFired(clones: string[], ctx: ExtensionCommandContext): Promise<void> {
+  const hosts = await listHosts().catch(() => [] as string[]);
+  const places = [...clones.map((clone) => basename(clone)), ...hosts.map((host) => `@${host}`)];
+  if (places.length === 0) {
+    ctx.ui.notify('No agent has been fired yet', 'info');
+    return;
+  }
+
+  ctx.ui.notify(`Checking the MRs of the fired worktrees of ${places.join(', ')}…`, 'info');
+
+  const skipped: string[] = [];
+  const onHosts = new Map<string, { home: string; tabs: Tab[] }>();
+  const [perClone, perHost] = await Promise.all([
+    Promise.all(
+      clones.map(async (clone) => {
+        try {
+          const branches = (await listLinkedWorktrees(clone)).flatMap((worktree) => (worktree.branch ? [worktree.branch] : []));
+          const states = branches.length > 0 ? await mrStates(clone, branches) : new Map<string, string>();
+
+          return branches.map((branch): PruneCandidate => ({ repo: basename(clone), clone, branch, state: states.get(branch) }));
+        } catch (error: unknown) {
+          skipped.push(`${basename(clone)}: ${errorText(error).split('\n')[0]}`);
+          return [];
+        }
+      }),
+    ),
+    Promise.all(
+      hosts.map(async (host) => {
+        try {
+          const { candidates, home, tabs } = await hostPruneCandidates(host);
+          onHosts.set(host, { home, tabs });
+
+          return candidates;
+        } catch (error: unknown) {
+          skipped.push(`@${host}: ${errorText(error).split('\n')[0]}`);
+          return [];
+        }
+      }),
+    ),
+  ]);
   if (skipped.length > 0) ctx.ui.notify(`Skipped, not checked:\n${skipped.join('\n')}`, 'warning');
 
-  const done = perClone.flat().filter((worktree) => worktree.state === 'merged' || worktree.state === 'closed');
+  const done = [...perClone.flat(), ...perHost.flat()].filter((worktree) => worktree.state === 'merged' || worktree.state === 'closed');
   if (done.length === 0) {
     ctx.ui.notify('Nothing to prune: no fired worktree has a merged or closed MR', 'info');
     return;
   }
 
-  const list = done.map((worktree) => `${basename(worktree.clone)} · ${worktree.branch} (${worktree.state})`).join('\n');
+  const list = done.map(pruneLabel).join('\n');
   if (!(await ctx.ui.confirm(`Prune ${done.length} fired agent(s)?`, `Closes their Rex tab and removes their worktree:\n${list}`))) return;
 
   ctx.ui.notify(`Removing ${done.length} worktree(s)…`, 'info');
-  const { tabs } = await listTabs();
   const failures: string[] = [];
-  for (const worktree of done) {
-    await closeTabs(tabs.filter((tab) => tab.branch === worktree.branch).map((tab) => tab.windowId));
 
-    // wt deletes a merged branch and keeps an unmerged one, and refuses a worktree with changes.
-    const removal = await run('wt', ['-C', worktree.clone, 'remove', worktree.branch, '--yes', '--foreground'], { timeoutMs: LONG_TIMEOUT_MS });
-    if (removal.code !== 0) failures.push(`${worktree.branch}: ${(removal.stderr.trim() || removal.stdout.trim()).split('\n').at(-1)}`);
-  }
+  // One script per host, run alongside the local removals.
+  const hostRemovals = [...onHosts].map(async ([host, { home, tabs }]) => {
+    const ofHost = done.filter((worktree) => worktree.host === host);
+    if (ofHost.length === 0) return;
+
+    const branches = new Set(ofHost.map((worktree) => worktree.branch));
+    const windowIds = tabs.filter((tab) => branches.has(tab.branch)).map((tab) => tab.windowId);
+    const agents = ofHost.map((worktree) => ({
+      repo: worktree.clone,
+      branch: worktree.branch,
+      sessionDir: sessionDirOf(worktree.worktree as string, `${home}/.pi/agent`),
+      copies: worktree.copies ?? [],
+    }));
+    try {
+      const { removed, kept } = await removeHostAgents(host, windowIds, agents);
+      failures.push(...kept.map(({ branch, reason }) => `@${host} · ${branch}: ${reason}`));
+      const unreported = ofHost.filter((worktree) => !removed.includes(worktree.branch) && !kept.some((entry) => entry.branch === worktree.branch));
+      failures.push(...unreported.map((worktree) => `@${host} · ${worktree.branch}: the removal did not finish`));
+    } catch (error: unknown) {
+      failures.push(...ofHost.map((worktree) => `@${host} · ${worktree.branch}: ${errorText(error).split('\n')[0]}`));
+    }
+  });
+
+  const localDone = done.filter((worktree) => !worktree.host);
+  const localRemovals = (async () => {
+    if (localDone.length === 0) return;
+
+    const { tabs } = await listTabs();
+    for (const worktree of localDone) {
+      await closeTabs(tabs.filter((tab) => tab.branch === worktree.branch).map((tab) => tab.windowId));
+
+      // wt deletes a merged branch and keeps an unmerged one, and refuses a worktree with changes.
+      const removal = await run('wt', ['-C', worktree.clone, 'remove', worktree.branch, '--yes', '--foreground'], { timeoutMs: LONG_TIMEOUT_MS });
+      if (removal.code !== 0) failures.push(`${worktree.branch}: ${(removal.stderr.trim() || removal.stdout.trim()).split('\n').at(-1)}`);
+    }
+  })();
+  await Promise.all([localRemovals, ...hostRemovals]);
 
   const pruned = done.length - failures.length;
   ctx.ui.notify(
@@ -1050,18 +1143,15 @@ export default function (pi: ExtensionAPI) {
       }
 
       const clones = agentClones();
-      if (clones.length === 0) {
-        ctx.ui.notify('No agent has been fired yet', 'info');
+
+      // Agents on a host have no clone here.
+      if (command.kind === 'prune') {
+        await pruneFired(clones, ctx);
         return;
       }
 
-      if (command.kind === 'prune') {
-        await pruneFired(clones, ctx);
-
-        // Their worktrees and tabs are on the hosts, out of this machine's git and Rex session.
-        const hosts = await listHosts().catch(() => [] as string[]);
-        if (hosts.length > 0) ctx.ui.notify(`Agents on ${hosts.join(', ')} are not pruned from here: close their tab and \`wt remove\` their worktree there`, 'info');
-
+      if (clones.length === 0) {
+        ctx.ui.notify('No agent has been fired yet', 'info');
         return;
       }
 

@@ -1,4 +1,4 @@
-import { originPath, readOrigin } from './repo.ts';
+import { httpsOrigin, originPath, readOrigin } from './repo.ts';
 import { runOrThrow } from './exec.ts';
 
 // GitLab's GraphQL pages hold at most 100 nodes: the branches are asked for in chunks that fit.
@@ -71,18 +71,28 @@ export function parseMrStates(response: MrStatesResponse, branches: readonly str
   return states;
 }
 
-/** The state of the latest MR of each branch in the clone's project, in one query per 30 branches. */
-export async function mrStates(clone: string, branches: readonly string[]): Promise<Map<string, string>> {
-  const origin = readOrigin(clone);
-  if (!origin) throw new Error(`${clone} has no origin`);
-
+/**
+ * The state of the latest MR of each branch in the project of an origin URL, in one query per 30
+ * branches. Run in a clone of it when there is one here, else against the origin's GitLab host, as
+ * for a checkout on a Rex host.
+ */
+export async function originMrStates(origin: string, branches: readonly string[], clone?: string): Promise<Map<string, string>> {
   const projectPath = originPath(origin);
+  const target = clone ? [] : ['--hostname', new URL(httpsOrigin(origin)).hostname];
   const states = new Map<string, string>();
   for (let start = 0; start < branches.length; start += BRANCHES_PER_QUERY) {
     const chunk = branches.slice(start, start + BRANCHES_PER_QUERY);
-    const output = await runOrThrow('glab', ['api', 'graphql', '-f', `query=${mrStatesQuery(projectPath, chunk)}`], { cwd: clone });
+    const output = await runOrThrow('glab', ['api', 'graphql', ...target, '-f', `query=${mrStatesQuery(projectPath, chunk)}`], { cwd: clone });
     for (const [branch, state] of parseMrStates(JSON.parse(output) as MrStatesResponse, chunk)) states.set(branch, state);
   }
 
   return states;
+}
+
+/** The state of the latest MR of each branch in the clone's project. */
+export async function mrStates(clone: string, branches: readonly string[]): Promise<Map<string, string>> {
+  const origin = readOrigin(clone);
+  if (!origin) throw new Error(`${clone} has no origin`);
+
+  return originMrStates(origin, branches, clone);
 }
