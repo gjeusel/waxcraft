@@ -248,6 +248,16 @@ export interface HostBrief {
 }
 
 /**
+ * The glab skill's script for each side of a fire: `open` runs here, even for a host, while the
+ * brief's commands (`publish`, `merge`) run where the agent does.
+ */
+export function glabTaskPaths(skillDir: string, onHost?: HostBrief): { open: string; brief: string } {
+  const local = join(skillDir, 'scripts', 'glab_task.py');
+
+  return { open: local, brief: onHost?.glabTask ?? local };
+}
+
+/**
  * The parts of brief.md that depend on the agent's models, review, merge, and place. On a host, the
  * agent has pi-subagents' default agent types only, and neither this extension nor its `/fire merge`.
  */
@@ -788,7 +798,7 @@ export default function (pi: ExtensionAPI) {
         onHost = { host, glabTask: probe.glabTask as string, hasPitot: Boolean(probe.tools.pitot && probe.hasPitotSkill), home: probe.home, repo, originUrl: httpsOrigin(layout.originUrl) };
       }
 
-      const glabTask = onHost?.glabTask ?? join(skillDir, 'scripts', 'glab_task.py');
+      const glabTask = glabTaskPaths(skillDir, onHost);
       const [sessionExists] = await Promise.all([rexSessionExists(host), host ? undefined : runOrThrow('wt', ['--version'])]);
 
       if (!existsSync(layout.clone)) progress(`Cloning ${layout.originUrl} into ${layout.clone} (first fire in this repository)…`);
@@ -801,7 +811,7 @@ export default function (pi: ExtensionAPI) {
       try {
         if (params.newIssue) writeFileSync(issueFile, JSON.stringify(params.newIssue));
         const source = params.newIssue ? ['--new-issue', issueFile] : ['--issue', String(params.issue)];
-        const output = await runOrThrow('python3', [glabTask, 'open', ...source], { cwd: layout.clone, timeoutMs: 5 * 60_000, signal });
+        const output = await runOrThrow('python3', [glabTask.open, 'open', ...source], { cwd: layout.clone, timeoutMs: 5 * 60_000, signal });
         opened = JSON.parse(output) as OpenedTask;
       } catch (error: unknown) {
         throw new Error(`${errorText(error)}\nObjects already created are reused: once fixed, call again with \`issue\` set to the created issue.`);
@@ -842,7 +852,7 @@ export default function (pi: ExtensionAPI) {
           sessionFile = forkSession(parentFile, request, entry, branch);
         }
 
-        const steps = briefSteps({ reviewer, workerModel, autoMerge: params.autoMerge ?? false, glabTask, issueIid: opened.issue.iid, onHost });
+        const steps = briefSteps({ reviewer, workerModel, autoMerge: params.autoMerge ?? false, glabTask: glabTask.brief, issueIid: opened.issue.iid, onHost });
         const rendered = renderTemplate(readFileSync(BRIEF_TEMPLATE_PATH, 'utf8'), {
           request: requestText(request),
           task: params.task.trim(),
@@ -853,7 +863,7 @@ export default function (pi: ExtensionAPI) {
           issueIid: String(opened.issue.iid),
           mr: `!${opened.mr.iid}, ${opened.mr.draft ? 'draft' : 'ready'}, ${opened.mr.web_url}`,
           branch: `\`${branch}\`, the issue's canonical branch, tracking \`origin/${branch}\`.`,
-          glabTask,
+          glabTask: glabTask.brief,
           setup: setupFailure
             ? `the worktree's pre-start hooks (env files, venv) failed. Fix the environment before anything else:\n\n  \`\`\`text\n${setupFailure.replace(/^/gm, '  ')}\n  \`\`\``
             : "the worktree's pre-start hooks (env files, venv) succeeded.",

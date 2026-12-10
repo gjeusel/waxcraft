@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   agentLabels,
   briefSteps,
+  glabTaskPaths,
   hostFiredWorktrees,
   hostPiCommand,
   httpsOrigin,
@@ -134,6 +135,13 @@ test('a brief for a host tells the agent where it runs, before its authorization
   assert.match(brief, /`general-purpose`, `Explore`, `Plan`/);
   assert.equal(withHostSection(rendered, onHost, '/x').replace(/## On the host box[\s\S]*?(?=## Authorization)/, ''), rendered);
   assert.throws(() => withHostSection('no sections', onHost, '/x'), /no Authorization section/);
+});
+
+test("a fire on a host opens the issue with this machine's glab script, the brief keeping the host's", () => {
+  const local = '/Users/me/.agents/skills/glab/scripts/glab_task.py';
+
+  assert.deepEqual(glabTaskPaths('/Users/me/.agents/skills/glab', onHost), { open: local, brief: onHost.glabTask });
+  assert.deepEqual(glabTaskPaths('/Users/me/.agents/skills/glab'), { open: local, brief: local });
 });
 
 const stepCases = [
