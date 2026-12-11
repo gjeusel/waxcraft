@@ -4,9 +4,10 @@
 --
 -- - `agents` picks an agent in the command palette, the ones needing you first, and jumps to it.
 -- - `agents_next` jumps to the agent that has needed you the longest.
--- - `agents_orbit` toggles a float, 80% of the window, running rex-orbit: a bot per agent drawn
---   with Kitty graphics. Run from ~/src/rex-orbit, a clone on its `pi` branch, which finds pi
---   panes by their status; `setup{ orbit = path }` names another.
+-- - `agents_orbit` toggles a float, 80% of the window, running rex-orbit in the Nord theme: a bot
+--   per agent drawn with Kitty graphics, a click on one goes to its pane. Run from ~/src/rex-orbit, a
+--   clone on its `pi` branch, which finds pi panes by their status; `setup{ orbit = path }` names
+--   another.
 
 local M = {}
 
@@ -304,7 +305,7 @@ local function toggle_orbit(ctx, dir)
         label = orbit_label,
         options = {
           cwd = dir,
-          command = { "node", dir .. "/bin/rex-orbit.mjs" },
+          command = { "node", dir .. "/bin/rex-orbit.mjs", "--theme", "nord" },
           exit = { quick_exit_threshold_ms = 0 },
         },
       },
