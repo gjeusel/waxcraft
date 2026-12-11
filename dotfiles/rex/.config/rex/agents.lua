@@ -5,7 +5,7 @@
 -- - `agents` picks an agent in the command palette, the ones needing you first, and jumps to it.
 -- - `agents_next` jumps to the agent that has needed you the longest.
 -- - `agents_orbit` toggles a float, 80% of the window, running rex-orbit in the Nord theme: a bot
---   per agent drawn with Kitty graphics, a click on one goes to its pane. Run from ~/src/rex-orbit, a
+--   per agent drawn with Kitty graphics, a click on one goes to its pane through `agents_show`. Run from ~/src/rex-orbit, a
 --   clone on its `pi` branch, which finds pi panes by their status; `setup{ orbit = path }` names
 --   another.
 
@@ -382,6 +382,29 @@ function M.setup(opts)
       end
 
       return { block_id = nil }
+    end,
+  })
+
+  -- Run by rex-orbit through AppleScript's `perform`: queued from inside the app, `session.select`
+  -- needs no Remote Control, and the app shows the window the server focused, in whichever session.
+  rex.action({
+    name = "agents_show",
+    title = "Agents: Show Focused Agent",
+    category = "Workflows",
+    run = function(ctx)
+      local path = os.getenv("TMPDIR") .. "/rex-orbit-target"
+      local file = io.open(path, "r")
+      if file == nil then
+        return
+      end
+
+      local target = rex.json.decode(file:read("*a"))
+      file:close()
+      os.remove(path)
+      rex.client.queue(
+        "session.select",
+        { session_id = target.session_id, window_id = target.window_id }
+      )
     end,
   })
 
