@@ -294,7 +294,27 @@ local function toggle_orbit(ctx, dir)
     window_id = view.active_window_id
   end
 
-  -- Through the login shell, which puts node on the PATH; closes on `q`, however fast.
+  -- Through the login shell, which puts node on the PATH. A missing clone or node explains itself
+  -- in the float and waits for a key, instead of a pane that flashes and closes.
+  local script = dir .. "/bin/rex-orbit.mjs"
+  local launch = table.concat({
+    'if [ ! -f "$1" ]; then',
+    "  printf 'rex-orbit is not installed: no %s\\n\\n' \"$1\"",
+    "  printf 'Clone https://github.com/benhid/rex-orbit to %s,\\n' \"$2\"",
+    "  printf 'on its pi branch (the one that finds pi agents),\\n'",
+    "  printf 'or point agents.setup{ orbit = path } to a checkout.\\n'",
+    "elif ! command -v node >/dev/null; then",
+    "  printf 'rex-orbit needs Node.js 20 or newer, and node is not on the PATH.\\n'",
+    "else",
+    '  node "$1" --theme nord',
+    -- 0 on `q`, 130 on ctrl+c: rex-orbit quit rather than failed.
+    '  status=$?; if [ "$status" -eq 0 ] || [ "$status" -eq 130 ]; then exit 0; fi',
+    "  printf '\\nrex-orbit stopped with an error, above.\\n'",
+    "fi",
+    "printf '\\nPress a key to close.'",
+    "read -r -n 1 _ 2>/dev/null || read -r _",
+  }, "\n")
+
   local opened, err = rex.session.new_layer({
     window_id = window_id,
     bounds = { 0.1, 0.1, 0.8, 0.8 },
@@ -305,7 +325,7 @@ local function toggle_orbit(ctx, dir)
         label = orbit_label,
         options = {
           cwd = dir,
-          command = { "node", dir .. "/bin/rex-orbit.mjs", "--theme", "nord" },
+          command = { "sh", "-c", launch, "rex-orbit", script, dir },
           exit = { quick_exit_threshold_ms = 0 },
         },
       },
