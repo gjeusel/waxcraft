@@ -4,10 +4,14 @@
 --
 -- - `agents` picks an agent in the command palette, the ones needing you first, and jumps to it.
 -- - `agents_next` jumps to the agent that has needed you the longest.
+-- - `agents_orbit` toggles a pane below the focused one running rex-orbit, a bot per agent drawn
+--   with Kitty graphics. Run from ~/src/rex-orbit, a clone on its `pi` branch, which finds pi
+--   panes by their status; `setup{ orbit = path }` names another.
 
 local M = {}
 
 local terminal = "com.superlogical.terminal"
+local orbit_label = "rex-orbit"
 
 -- ---- Agents ----
 
@@ -170,7 +174,13 @@ function M.scan()
       tabs[window.window_id] = window.label
     end
 
-    local blocks = rex.call("session.list_blocks", { session_id = sid }) or {}
+    -- A script isn't always attached to every session: attach and ask again, else skip it.
+    local blocks = rex.call("session.list_blocks", { session_id = sid })
+    if blocks == nil and rex.call("session.attach", { session_id = sid }) then
+      blocks = rex.call("session.list_blocks", { session_id = sid })
+    end
+
+    blocks = blocks or {}
     for _, block in ipairs(list(blocks.blocks)) do
       if block.creator_name == terminal and block.placement == "placed" then
         local function method(name)
@@ -257,7 +267,45 @@ end
 local ICONS =
   { wait = "person", error = "person", work = "clock", done = "star", idle = "terminal" }
 
-function M.setup()
+-- Close the session's rex-orbit pane if there is one, else open it below the focused pane.
+local function toggle_orbit(ctx, dir)
+  local blocks = rex.session.list_blocks({}) or {}
+  for _, block in ipairs(list(blocks.blocks)) do
+    if block.label == orbit_label then
+      rex.call("block.close", { session_id = ctx.session_id, block_id = block.block_id })
+
+      return { closed = block.block_id }
+    end
+  end
+
+  -- Through the login shell, which puts node on the PATH.
+  local opened, err = rex.session.new_split({
+    anchor_id = ctx.block_id,
+    direction = "vertical",
+    side = "after",
+    ratio = 0.6,
+    focus = false,
+    layout = {
+      block = {
+        flavor = terminal .. ".shell",
+        label = orbit_label,
+        options = { cwd = dir, command = { "node", dir .. "/bin/rex-orbit.mjs" } },
+      },
+    },
+  })
+  if opened == nil then
+    error(err, 0)
+  end
+
+  return { opened = opened.block_ids[1] }
+end
+
+-- Options, all optional:
+-- - orbit: the rex-orbit checkout, ~/src/rex-orbit by default.
+function M.setup(opts)
+  opts = opts or {}
+  local orbit_dir = opts.orbit or (os.getenv("HOME") .. "/src/rex-orbit")
+
   rex.action({
     name = "agents",
     title = "Agents: Go to Agent…",
@@ -316,6 +364,16 @@ function M.setup()
       end
 
       return { block_id = nil }
+    end,
+  })
+
+  rex.action({
+    name = "agents_orbit",
+    title = "Agents: Toggle Orbit Pane",
+    category = "Workflows",
+    keywords = "agents orbit rex-orbit bots dino pi claude status",
+    run = function(ctx)
+      return toggle_orbit(ctx, orbit_dir)
     end,
   })
 end
