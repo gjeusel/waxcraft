@@ -259,3 +259,9 @@ require("scrollback").define(prefix)
 
 require("thumbs").setup()
 rex.bind(prefix .. "t", "thumbs")
+
+-- ---- Agents: pi and Claude Code panes across sessions (agents.lua) ----
+
+require("agents").setup()
+rex.bind(prefix .. "a", "agents")
+rex.bind(prefix .. "g", "agents_next")

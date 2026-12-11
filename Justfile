@@ -42,6 +42,7 @@ test *tags:
 rex-test:
     nvim --headless -u NONE -l tests/rex/navigation.lua
     nvim --headless -u NONE -l tests/rex/thumbs.lua
+    nvim --headless -u NONE -l tests/rex/agents.lua
 
 # Check Rex formatting and configuration, and run its regression tests without reloading Rex
 [group('rex')]

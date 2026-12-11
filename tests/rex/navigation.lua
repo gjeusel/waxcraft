@@ -6,6 +6,7 @@ local scans, navigations = 0, 0
 package.loaded.sessions = { define = function() end }
 package.loaded.scrollback = { define = function() end }
 package.loaded.thumbs = { setup = function() end }
+package.loaded.agents = { setup = function() end }
 
 rex = {
   action = function() end,
