@@ -2,7 +2,7 @@
 -- whose program reports its state (OSC 7501, as pi does) or that runs Claude Code is an agent, which
 -- is working, needs you, or is done.
 --
--- - `agents` toggles a float, 80% of the window, running rex-orbit in the Nord theme: a bot per
+-- - `agents` toggles a float, 92% of the window, running rex-orbit in the Nord theme: a bot per
 --   agent drawn with Kitty graphics, a click on one goes to its pane through `agents_show`. Without
 --   rex-orbit, or node to run it, it picks an agent in the command palette instead.
 -- - `agents_pick` picks an agent in the command palette, the ones needing you first, and jumps to it.
@@ -271,7 +271,7 @@ local ICONS =
   { wait = "person", error = "person", work = "clock", done = "star", idle = "terminal" }
 
 -- Close the session's rex-orbit float if there is one, else open it over the pane's window, or the
--- active one, centred on 80% of its width and height.
+-- active one, centred on 92% of its width and height.
 local function toggle_orbit(ctx, dir)
   local window_id
   local blocks = rex.session.list_blocks({}) or {}
@@ -319,7 +319,7 @@ local function toggle_orbit(ctx, dir)
 
   local opened, err = rex.session.new_layer({
     window_id = window_id,
-    bounds = { 0.1, 0.1, 0.8, 0.8 },
+    bounds = { 0.04, 0.04, 0.92, 0.92 },
     focus = true,
     layout = {
       block = {
