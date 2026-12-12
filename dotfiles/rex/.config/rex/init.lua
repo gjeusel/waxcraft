@@ -264,5 +264,5 @@ rex.bind(prefix .. "t", "thumbs")
 
 require("agents").setup()
 rex.bind(prefix .. "a", "agents")
-rex.bind(prefix .. "shift+a", "agents_orbit")
+rex.bind(prefix .. "shift+a", "agents_pick")
 rex.bind(prefix .. "g", "agents_next")

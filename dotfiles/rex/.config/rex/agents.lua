@@ -2,12 +2,14 @@
 -- whose program reports its state (OSC 7501, as pi does) or that runs Claude Code is an agent, which
 -- is working, needs you, or is done.
 --
--- - `agents` picks an agent in the command palette, the ones needing you first, and jumps to it.
+-- - `agents` toggles a float, 80% of the window, running rex-orbit in the Nord theme: a bot per
+--   agent drawn with Kitty graphics, a click on one goes to its pane through `agents_show`. Without
+--   rex-orbit, or node to run it, it picks an agent in the command palette instead.
+-- - `agents_pick` picks an agent in the command palette, the ones needing you first, and jumps to it.
 -- - `agents_next` jumps to the agent that has needed you the longest.
--- - `agents_orbit` toggles a float, 80% of the window, running rex-orbit in the Nord theme: a bot
---   per agent drawn with Kitty graphics, a click on one goes to its pane through `agents_show`. Run from ~/src/rex-orbit, a
---   clone on its `pi` branch, which finds pi panes by their status; `setup{ orbit = path }` names
---   another.
+--
+-- rex-orbit runs from ~/src/rex-orbit, a clone on its `pi` branch, which finds pi panes by their
+-- status; `setup{ orbit = path }` names another.
 
 local M = {}
 
@@ -338,6 +340,55 @@ local function toggle_orbit(ctx, dir)
   return { opened = opened.block_ids[1] }
 end
 
+-- Whether rex-orbit can run: its clone is there, and node is on the PATH of the login shell the
+-- float starts it through.
+local function orbit_runs(dir)
+  local file = io.open(dir .. "/bin/rex-orbit.mjs", "r")
+  if file == nil then
+    return false
+  end
+
+  file:close()
+  local node = rex.exec.session({ "sh", "-c", "command -v node" }, { timeout = 5 })
+
+  return node ~= nil and node.ok
+end
+
+-- Pick an agent in the command palette, the ones needing you first, and jump to it.
+local function pick(ctx)
+  local agents = M.scan()
+  local now, items, by_id = os.time(), {}, {}
+  for _, agent in ipairs(agents) do
+    by_id[agent.block_id] = agent
+    local where = { agent.session, agent.tab, agent.app }
+    local parts = {}
+    for _, part in ipairs(where) do
+      if part and part ~= "" then
+        table.insert(parts, part)
+      end
+    end
+
+    table.insert(items, {
+      id = agent.block_id,
+      title = agent.name,
+      subtitle = table.concat(parts, " › "),
+      icon = ICONS[agent.state],
+      detail = M.status_text(agent, now),
+    })
+  end
+
+  local placeholder = #agents == 0 and "No agent is running" or "Filter agents"
+  local id = rex.ui.pick({ title = "Agents", placeholder = placeholder, items = items })
+  if id == nil or by_id[id] == nil then
+    return
+  end
+
+  local ok, err = jump(by_id[id], ctx.session_id)
+  if not ok then
+    error(err, 0)
+  end
+end
+
 -- Options, all optional:
 -- - orbit: the rex-orbit checkout, ~/src/rex-orbit by default.
 function M.setup(opts)
@@ -346,42 +397,30 @@ function M.setup(opts)
 
   rex.action({
     name = "agents",
+    title = "Agents: Show Agents",
+    category = "Workflows",
+    keywords = "agents orbit rex-orbit bots dino pi claude status working blocked waiting done jump",
+    run = function(ctx)
+      local open = false
+      for _, block in ipairs(list((rex.session.list_blocks({}) or {}).blocks)) do
+        open = open or block.label == orbit_label
+      end
+
+      -- An open float closes on the same key, whatever the checks would say now.
+      if open or orbit_runs(orbit_dir) then
+        return toggle_orbit(ctx, orbit_dir)
+      end
+
+      return pick(ctx)
+    end,
+  })
+
+  rex.action({
+    name = "agents_pick",
     title = "Agents: Go to Agent…",
     category = "Workflows",
-    keywords = "agents pi claude status working blocked waiting done jump",
-    run = function(ctx)
-      local agents = M.scan()
-      local now, items, by_id = os.time(), {}, {}
-      for _, agent in ipairs(agents) do
-        by_id[agent.block_id] = agent
-        local where = { agent.session, agent.tab, agent.app }
-        local parts = {}
-        for _, part in ipairs(where) do
-          if part and part ~= "" then
-            table.insert(parts, part)
-          end
-        end
-
-        table.insert(items, {
-          id = agent.block_id,
-          title = agent.name,
-          subtitle = table.concat(parts, " › "),
-          icon = ICONS[agent.state],
-          detail = M.status_text(agent, now),
-        })
-      end
-
-      local placeholder = #agents == 0 and "No agent is running" or "Filter agents"
-      local id = rex.ui.pick({ title = "Agents", placeholder = placeholder, items = items })
-      if id == nil or by_id[id] == nil then
-        return
-      end
-
-      local ok, err = jump(by_id[id], ctx.session_id)
-      if not ok then
-        error(err, 0)
-      end
-    end,
+    keywords = "agents pi claude status working blocked waiting done jump list fuzzy",
+    run = pick,
   })
 
   rex.action({
@@ -425,16 +464,6 @@ function M.setup(opts)
         "session.select",
         { session_id = target.session_id, window_id = target.window_id }
       )
-    end,
-  })
-
-  rex.action({
-    name = "agents_orbit",
-    title = "Agents: Toggle Orbit",
-    category = "Workflows",
-    keywords = "agents orbit rex-orbit bots dino pi claude status",
-    run = function(ctx)
-      return toggle_orbit(ctx, orbit_dir)
     end,
   })
 end
