@@ -6,7 +6,7 @@
 - Keep skills harness-independent: put harness-specific agent selection, model preferences, and tool wiring in the harness configuration rather than shared skills.
 - Prefer the simplest implementation that fully satisfies the request.
 - Keep changes surgical: avoid unrelated refactoring, formatting, or cleanup, and match the existing codebase's conventions.
-- For review subagents (the `reviewer` type, or review and verify stages of a workflow), pass `model: "claude-code/claude-fable-5-2"` or `model: "openai-codex/gpt-6.2-astra"` with `thinking`/`effort` at `high` or above, unless the task's instructions name the reviewer model.
+- For review subagents (the `reviewer` type, or review and verify stages of a workflow), pass `model: "claude-code/claude-fable-5-2"` or `model: "openai-codex/gpt-6.3-astra"` with `thinking`/`effort` at `high` or above, unless the task's instructions name the reviewer model.
 - Use comments to explain invariants or non-obvious decisions, not to narrate code. Preserve existing comments while they remain relevant.
 - Comment sparingly: state a reason once, in one or two lines, on the definition that owns it.
 

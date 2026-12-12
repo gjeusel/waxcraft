@@ -1,5 +1,5 @@
 {
-  "lastChangelogVersion": "1.8.0",
+  "lastChangelogVersion": "1.10.0",
   "theme": "nord",
   "tuiMode": "fullscreen",
   "shellPath": "/run/current-system/sw/bin/bash",
@@ -11,7 +11,7 @@
   "hideThinkingBlock": true,
   "showHardwareCursor": true,
   "enabledModels": [
-    "openai-codex/gpt-6.2-astra",
+    "openai-codex/gpt-6.3-astra",
     "openai-codex/gpt-6.2-sol",
     "openai-codex/gpt-6-luna",
     "mistral-eu/zai-glm-5-3",
@@ -29,7 +29,7 @@
     "claude-code/claude-opus-5-5": "high",
     "openai-codex/gpt-6-luna": "high",
     "openai-codex/gpt-6.2-sol": "high",
-    "openai-codex/gpt-6.2-astra": "high"
+    "openai-codex/gpt-6.3-astra": "high"
   },
   "skills": [
     "!../../.claude/skills/synced/**",
@@ -73,5 +73,6 @@
     "{\"source\":\"npm:@tintinweb/pi-subagents@v0.26.3\",\"scope\":\"user\"}": "0.26.3",
     "{\"source\":\"npm:@narumitw/pi-lsp@0.49.14\",\"scope\":\"user\"}": "0.49.14",
     "{\"source\":\"npm:pi-web-access@0.48.0\",\"scope\":\"user\"}": "0.48.0"
-  }
+  },
+  "radiusIntroShown": true
 }

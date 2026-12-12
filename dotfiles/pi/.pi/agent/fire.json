@@ -5,8 +5,8 @@
   },
   "reviewers": {
     "claude-code": {
-      "standard": "openai-codex/gpt-6.2-astra",
-      "thorough": "openai-codex/gpt-6.2-astra"
+      "standard": "openai-codex/gpt-6.3-astra",
+      "thorough": "openai-codex/gpt-6.3-astra"
     },
     "default": {
       "standard": "claude-code/claude-opus-5-5",

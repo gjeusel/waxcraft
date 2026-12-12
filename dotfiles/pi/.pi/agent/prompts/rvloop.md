@@ -8,7 +8,7 @@ whichever exists), plus any uncommitted changes.
 Each round:
 
 1. Launch a fresh `reviewer` subagent, alternating `model: "claude-code/claude-fable-5-2"` and
-   `model: "openai-codex/gpt-6.2-astra"` across rounds, with `thinking: "high"`. Brief it with the
+   `model: "openai-codex/gpt-6.3-astra"` across rounds, with `thinking: "high"`. Brief it with the
    comparison point, the task's intent from this conversation, the focus below, and the findings
    already rejected in earlier rounds so it does not raise them again.
 2. Verify each finding against the code yourself before acting: the reviewer can be wrong.
