@@ -11,7 +11,11 @@ Use direct tools for known paths or specific lookups. Agents are useful for open
 
 Give the agent an objective, relevant context, constraints, and acceptance criteria. Include useful paths and symbols when known, and clearly state whether it may modify files. Let it investigate implementation details; evaluate its findings before deciding the next step.
 
-Prefer the agent's model and thinking defaults unless the task warrants an override. An agent type whose definition pins `model` or `thinking` silently ignores those call arguments; when a specific model or thinking level is required, use an unpinned type such as `general-purpose`.
+Choose the agent type for its tools and instructions. Choose `model` and `thinking` for the difficulty of the task, regardless of role. Honor explicit user or workflow choices; otherwise omit both to inherit your own settings by default.
+
+- Prefer a faster, cheaper model for mechanical work with easily verified results.
+- Prefer a strong reasoning model for ambiguous investigations, conflicting evidence, architectural decisions and other judgment calls, even in read-only research.
+- When uncertain, favor quality over speed.
 
 ## Execution
 

@@ -45,6 +45,13 @@ neither singles one out. A note is open while its thread's latest message is the
 survive quitting the Hunk window ([modem-dev/hunk#113](https://github.com/modem-dev/hunk/issues/113)),
 so run `/hloop` before closing Hunk.
 
+The [subagent definitions](.pi/agent/agents/) separate tools and instructions from model choice.
+`researcher` has read-only code search and web access, `reviewer` handles code review, `git-executor`
+handles Git workflows, and `general-purpose` takes other delegated work. All four inherit the parent’s
+model, thinking level and speed by default. Keep `model` and `thinking` out of the definitions:
+`pi-subagents` gives them precedence over explicit calls. The [Agent tool description](.pi/agent/agent-tool-description.md)
+guides the parent’s choice per task; `/rv`, `/rvloop` and `/fire` specify their own models.
+
 Subagent `skills:` preloading (`.pi/agent/agents/*.md`, e.g. the reviewer's `code-review`) is resolved by `pi-subagents` from `~/.agents/skills/`. The reviewer's `code-review` is a customized fork versioned in `dotfiles/agents/.agents/skills/code-review` (not installed with `npx skills`); its stowed directory symlink resolves correctly. If a preloaded skill stops resolving after a `pi-subagents` upgrade, the agent silently runs with a `(Skill "…" not found)` placeholder in its prompt.
 
 Pi installs the packages from `settings.json` on first launch.
@@ -516,8 +523,8 @@ once, at its first run, in this order:
    declare it but accepts it; this extension adds an `agent_speed` system prompt section so the
    model knows (a section, since sub-agents replace Pi's default prompt and its tool guidelines),
    and blocks invalid values.
-2. `speed:` in the agent file frontmatter (the Luna-pinned agents use `speed: fast`), looked up in
-   the global, `.agents/agents`, and `.pi/agents` directories; package agents are not read.
+2. `speed:` in the agent file frontmatter, looked up in the global, `.agents/agents`, and `.pi/agents`
+   directories; package agents are not read.
 3. The calling session's OpenAI and Anthropic speeds at call time. Workflow spawns have no
    matching call (nor do calls beyond the last 64 unconsumed ones) and use the main session's
    current speed.

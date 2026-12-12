@@ -9,9 +9,6 @@ extensions:
   - gitleaks-guard
   - pi-model-controls
   - account-pool
-model: openai-codex/gpt-6-luna
-speed: fast
-thinking: low
 prompt_mode: replace
 inherit_context: true
 isolation: "off"
