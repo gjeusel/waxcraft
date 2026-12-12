@@ -35,6 +35,12 @@ auto-merge unless asked, and `/hop [host]` moves the session to a remote Rex hos
 `rex hosts` when none is named): the model bridges what the task needs there, carries the tree and the session file with
 `rex cp`, and stays local when the takeover fails. Each accepts optional trailing text as notes or focus.
 
+For [tuicr](https://github.com/agavra/tuicr), save with `:w` and run `/tuicr` in Pi from the same
+checkout. The [prompt template](.pi/agent/prompts/tuicr.md) reads saved drafts through `tuicr review`,
+asks which session when several have comments, and addresses them without committing or publishing.
+`/tuicr <session-slug>` selects one explicitly. Alternatively, press `y` in tuicr's normal mode
+(or `q` / `ZZ` to save and quit) and paste the Markdown review with code context directly into Pi.
+
 The `/hloop` command (`extensions/hunk-loop/`) addresses the notes left with `c` in a live Hunk
 session: the agent works through each note once, replies in at most 10 words (`done`,
 `rejected: …`), keeps longer discussion and questions in the Pi conversation, and never deletes

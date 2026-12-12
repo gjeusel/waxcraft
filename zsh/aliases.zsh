@@ -27,6 +27,9 @@ alias gs='git status'
 alias ga='git add'
 alias glog="git log --graph --no-merges --abbrev-commit --pretty='%C(dim red)%h%C(reset) - %s %C(yellow)%d%C(reset) %C(dim green)(%cr) %C(dim blue)<%aN>%C(reset)'"
 
+# git tools
+alias tdiff='tuicr -r origin/HEAD...HEAD -w'
+
 # ls colorized output
 alias ls='ls --color'
 

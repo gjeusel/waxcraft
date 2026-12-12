@@ -4,15 +4,26 @@
 
 theme = "nord-dark"
 diff_view = "side-by-side"    # or "unified", toggle in-app with :diff
+minimal_ui = true             # start on the first file, without the header and frame
 transparent_background = true # let the terminal background show through
-show_file_list = true         # file list panel on startup, toggle with <leader>e
+word_diff = true              # emphasize changed words within paired lines
+show_file_list = true
+compact_folders = true
+show_commits = false
 mouse = true
 wrap = false                  # toggle with :set wrap!
 cursor_line = true
 scroll_offset = 5             # like vim's scrolloff
+hunk_jump_align = "center"
+editor = "nvim"
 comment_vim = true            # vim modal editing in the comment box, toggle with :vim
-leader = ","                  # prefix for panel focus & sidebar toggles
+leader = ";"                  # leave comma free for Hunk-style file navigation
+q_quits = true                # allow q in the target picker before a review is open
+backend = "cli"               # respect Git's skip-worktree entries
 ignore_whitespace = false
+diff_watch_interval_ms = 1000 # follow local edits while Pi works
+advance_on_reviewed = true
+show_reviewed = false         # hide reviewed files; reviewed hunks always fold to their header
 
 comment_types = [
   { id = "issue", definition = "problems that must be fixed", color = "#bf616a" },
@@ -22,6 +33,34 @@ comment_types = [
   { id = "praise", definition = "positive feedback", color = "#a3be8c" },
 ]
 
+# Native quit can discard marks when there are no comments. Use ZZ's save path instead.
+[keys.normal]
+"q" = "export-quit"
+
+[keys.visual]
+"q" = "export-quit"
+
+[keys.submit-picker]
+"q" = "export-quit"
+
+[keys.diff]
+"x" = "toggle-hunk-reviewed"
+"X" = "toggle-reviewed"
+"," = "prev-file"
+"." = "next-file"
+"{" = "prev-comment"
+"}" = "next-comment"
+"H" = "toggle-show-reviewed"
+
+# Export Markdown for Pi. :submit is a separate forge action.
+[export]
+intro = "Address my review comments against the current code. Answer questions, verify fixes and explain any skipped items. Do not commit or push."
+comments_header = "## My review comments"
+remote_comments_header = "## Existing discussions (context only)"
+code_context = true
+legend = false
+session_header = false
+
 # ─────────────────────────────────────────────────────────────────────────────
 # CHEATSHEET — press `?` in the app for the full reference.
 #
@@ -29,16 +68,21 @@ comment_types = [
 #   j / k          move line-by-line
 #   Ctrl+d / u     half page down / up
 #   [ / ]          previous / next hunk
-#   { / }          previous / next file
-#   gg / G         jump to top / bottom
-#   ;e             toggle file list panel
+#   , / .          previous / next file
+#   { / }          previous / next comment
+#   g / G          first / last file
+#   ;e / ;s        toggle file list / commit selector
 #
 # Review
 #   c              comment on current line (V for range first)
-#   Tab            cycle comment type (issue/suggestion/question/nit/praise)
-#   m              mark file/hunk as reviewed
-#   y / :clip      copy review as markdown to clipboard
-#   :submit        push review to GitHub / GitLab
+#   Tab            cycle comment type in Normal mode; Ctrl+s saves the comment
+#   x              mark hunk reviewed, fold and advance; x on the ✓ header reopens it
+#   X              mark file reviewed and advance
+#   Space          fold / unfold the file without changing review marks
+#   H              show / hide reviewed files
+#   :w             save; use /tuicr in Pi to pull saved comments
+#   y / :clip      copy review for Pi (visual y copies selected code instead)
+#   q / ZZ         save, copy review if there are comments, and quit
+#   :submit        choose how to submit a forge review
 #   :diff          toggle unified / side-by-side
-#   q              quit
 # ─────────────────────────────────────────────────────────────────────────────
