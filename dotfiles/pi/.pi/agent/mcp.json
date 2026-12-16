@@ -86,7 +86,8 @@
         "-y",
         "@auth0/auth0-mcp-server",
         "run"
-      ]
+      ],
+      "enabled": false
     },
     "context7": {
       "description": "Context7 up-to-date library and framework documentation and code examples.",
