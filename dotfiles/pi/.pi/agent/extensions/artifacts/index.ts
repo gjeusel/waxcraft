@@ -245,8 +245,9 @@ export default function (pi: ExtensionAPI) {
     return `${await baseUrl()}/${id}/`;
   }
 
-  async function openInBrowser(url: string): Promise<void> {
-    const result = await pi.exec('open', [url]);
+  /** `background` opens without focusing the browser (`open -g`), for opens the user did not ask for. */
+  async function openInBrowser(url: string, { background = false } = {}): Promise<void> {
+    const result = await pi.exec('open', background ? ['-g', url] : [url]);
     if (result.code !== 0) throw new Error(`open ${url} failed: ${result.stderr.trim() || `exit ${result.code}`}`);
   }
 
@@ -484,7 +485,7 @@ export default function (pi: ExtensionAPI) {
       const shouldOpen = created && ctx.hasUI && process.env.PI_ARTIFACT_AUTO_OPEN !== '0';
       if (shouldOpen) {
         try {
-          await openInBrowser(url);
+          await openInBrowser(url, { background: true });
         } catch (error) {
           warning = `Could not open browser: ${error instanceof Error ? error.message : String(error)}`;
           ctx.ui.notify(warning, 'warning');

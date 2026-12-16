@@ -93,7 +93,11 @@ async function harness(t: TestContext) {
         .getEntries()
         .flatMap((entry) => (entry.type === 'custom' && entry.customType === 'artifacts-command' ? [entry] : []))
         .map((entry) =>
-          entryRenderers.get(entry.customType)!(entry, { expanded: false }, theme)!
+          entryRenderers.get(entry.customType)!(
+            entry,
+            { expanded: false, keyText: () => '', keyHint: (_keybinding, description) => description },
+            theme,
+          )!
             .render(200)
             .map((line) => line.slice(1).trimEnd())
             .join('\n')
