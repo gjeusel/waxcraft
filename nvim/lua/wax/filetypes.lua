@@ -57,6 +57,10 @@ vim.filetype.add({
 
     -- edgeql
     ["esdl"] = "edgeql",
+
+    -- expo/exact
+    ["forma"] = "exact-forma",
+    ["contract"] = "exact-forma",
   },
   filename = {
     -- git

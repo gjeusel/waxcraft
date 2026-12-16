@@ -408,6 +408,21 @@ return {
     init = function()
       vim.treesitter.language.register("bash", "zsh")
       vim.treesitter.language.register("caddy", "caddyfile")
+      vim.treesitter.language.register("forma", "exact-forma")
+
+      -- Parsers outside the nvim-treesitter registry
+      vim.api.nvim_create_autocmd("User", {
+        pattern = "TSUpdate",
+        callback = function()
+          require("nvim-treesitter.parsers").forma = {
+            install_info = {
+              url = "https://github.com/joshuadavidthomas/tree-sitter-forma",
+              queries = "queries",
+            },
+            tier = 2,
+          }
+        end,
+      })
 
       -- Disable built-in ftplugin mappings that conflict with treesitter textobjects ([[ ]] etc.)
       vim.g.no_python_maps = true
@@ -450,6 +465,8 @@ return {
         "helm",
         "hcl", "terraform",
         "caddy",
+        -- Custom (registered on TSUpdate):
+        "forma",
       })
     end,
   },
