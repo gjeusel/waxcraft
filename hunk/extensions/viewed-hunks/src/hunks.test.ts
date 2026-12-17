@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fade, findUnviewedHunk, parseHunks, windowStart } from "./hunks.ts";
+import {
+  fade,
+  findNearestUnviewedHunk,
+  findUnviewedHunk,
+  parseHunks,
+  windowStart,
+} from "./hunks.ts";
 
 const PATCH = [
   "diff --git a/a.txt b/a.txt",
@@ -87,4 +93,16 @@ test("findUnviewedHunk skips viewed hunks, wraps, and never returns its start", 
   assert.equal(find(-1, -1), "d");
   assert.equal(find(0, 1, ["a", "b", "c"]), null);
   assert.equal(find(-1, 1, []), null);
+});
+
+test("findNearestUnviewedHunk prefers the next hunk, then the previous, without wrapping", () => {
+  const viewed = new Set(["b", "c"]);
+  const find = (from: number, hunks = ["a", "b", "c", "d", "e"]) =>
+    findNearestUnviewedHunk(hunks, from, (hunk) => viewed.has(hunk));
+
+  assert.equal(find(0), "d");
+  assert.equal(find(3), "e");
+  assert.equal(find(4), "d");
+  assert.equal(find(2, ["a", "b", "c"]), "a");
+  assert.equal(find(1, ["b", "c"]), null);
 });

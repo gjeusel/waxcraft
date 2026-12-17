@@ -19,7 +19,13 @@ import type {
   HunkExtensionAPI,
 } from "hunkdiff/extension";
 import { askQuestions } from "./src/decisions.ts";
-import { fade, findUnviewedHunk, parseHunks, windowStart } from "./src/hunks.ts";
+import {
+  fade,
+  findNearestUnviewedHunk,
+  findUnviewedHunk,
+  parseHunks,
+  windowStart,
+} from "./src/hunks.ts";
 import type { ParsedHunk } from "./src/hunks.ts";
 import { loadMarks, resolveMarksPath, saveMarks, type MarksChange } from "./src/marks.ts";
 import { parseNoiseSettings, planNoiseRun, reachOf, toVerdict } from "./src/noise.ts";
@@ -251,8 +257,8 @@ function selectionOf(ctx: ExtensionCommandContext): HunkTarget | null {
   return file !== null && hunkIndex !== null ? { fileId: file.id, hunkIndex } : null;
 }
 
-/** The nearest visible hunk in the given direction from the given one, wrapping. */
-function findVisibleTarget(from: HunkTarget | null, direction: 1 | -1): HunkTarget | null {
+/** Every hunk of the review in order, and the position of the given one among them. */
+function locateTarget(from: HunkTarget | null) {
   const targets = files.flatMap((file) =>
     (hunksByFileId.get(file.id) ?? []).map((_hunk, hunkIndex) => ({ fileId: file.id, hunkIndex })),
   );
@@ -260,7 +266,21 @@ function findVisibleTarget(from: HunkTarget | null, direction: 1 | -1): HunkTarg
     (target) => target.fileId === from?.fileId && target.hunkIndex === from?.hunkIndex,
   );
 
+  return { targets, selected };
+}
+
+/** The nearest visible hunk in the given direction from the given one, wrapping. */
+function findVisibleTarget(from: HunkTarget | null, direction: 1 | -1): HunkTarget | null {
+  const { targets, selected } = locateTarget(from);
+
   return findUnviewedHunk(targets, selected, direction, isTargetHidden);
+}
+
+/** The visible hunk to land on when the given one gets hidden: the next, else the previous. */
+function findReplacementTarget(from: HunkTarget | null): HunkTarget | null {
+  const { targets, selected } = locateTarget(from);
+
+  return findNearestUnviewedHunk(targets, selected, isTargetHidden);
 }
 
 function select(navigation: ExtensionReviewNavigation, target: HunkTarget) {
@@ -312,7 +332,7 @@ function sync(ctx: ExtensionCommandContext, selection = selectionOf(ctx)) {
   liveSelection = selection;
   let target = selection;
   if (isHiding() && selection && isTargetHidden(selection)) {
-    target = findVisibleTarget(selection, 1) ?? selection;
+    target = findReplacementTarget(selection) ?? selection;
 
     // Select before scoping: Hunk sends a selection that falls out of scope back to the top.
     if (target !== selection) select(ctx.navigation, target);
@@ -588,7 +608,7 @@ export default function (hunk: HunkExtensionAPI) {
     appliedScope = "";
 
     const isSelectionHidden = liveSelection !== null && isTargetHidden(liveSelection);
-    const next = isHiding() && isSelectionHidden ? findVisibleTarget(liveSelection, 1) : null;
+    const next = isHiding() && isSelectionHidden ? findReplacementTarget(liveSelection) : null;
     // Forced: Hunk moves a selection that fell out of the scope to the first hunk left.
     if (next) revealLater(ctx.navigation, next, true);
 

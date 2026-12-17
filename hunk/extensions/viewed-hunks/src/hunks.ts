@@ -102,3 +102,23 @@ export function findUnviewedHunk<Hunk>(
 
   return null;
 }
+
+/**
+ * The unviewed hunk to land on when the one at `from` goes away: the next one, else the closest
+ * before it. Never wrapping keeps the view from jumping across the whole review.
+ */
+export function findNearestUnviewedHunk<Hunk>(
+  hunks: readonly Hunk[],
+  from: number,
+  isViewed: (hunk: Hunk) => boolean,
+): Hunk | null {
+  const next = hunks.slice(from + 1).find((hunk) => !isViewed(hunk));
+  if (next !== undefined) return next;
+
+  return (
+    hunks
+      .slice(0, Math.max(from, 0))
+      .reverse()
+      .find((hunk) => !isViewed(hunk)) ?? null
+  );
+}
