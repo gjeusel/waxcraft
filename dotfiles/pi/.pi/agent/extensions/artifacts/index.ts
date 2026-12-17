@@ -38,7 +38,7 @@ const TOOL_NAME = 'publish_artifact';
 const ATTACH_MESSAGE_TYPE = 'artifact';
 const PUBLISH_ENTRY_TYPE = 'artifact-publish';
 const COMMAND_ENTRY_TYPE = 'artifacts-command';
-const SKILL_PATH = join(dirname(fileURLToPath(import.meta.url)), 'artifact-design', 'SKILL.md');
+const EXTENSION_DIR = dirname(fileURLToPath(import.meta.url));
 const SCRATCH_DIR = join(tmpdir(), 'pi-artifacts');
 
 const parametersSchema = Type.Object(
@@ -435,7 +435,10 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
-  pi.on('resources_discover', () => ({ skillPaths: [SKILL_PATH] }));
+  pi.on('resources_discover', () => ({
+    skillPaths: [join(EXTENSION_DIR, 'artifact-design', 'SKILL.md')],
+    promptPaths: [join(EXTENSION_DIR, 'artifact-showcase.md')],
+  }));
 
   pi.on('session_start', () => {
     shuttingDown = false;

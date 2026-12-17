@@ -12,7 +12,8 @@ paste the result back into the session.
 ## Steps
 
 1. **Pick the format.**
-   - A short, linear read: Markdown (`.md`), which renders with a readable theme.
+   - [Code changes](#code-changes): HTML from the template, even for a single small diff.
+   - Other short, linear reads: Markdown (`.md`), which renders with a readable theme.
    - A page that is one diagram to explore (pan, zoom, step through): the `archify` skill, on its
      own.
    - Everything else: HTML from the template, its diagrams [embedded as figures](#diagrams).
@@ -51,6 +52,27 @@ Every entity the reader may want to check is a link, opened in a new tab: an iss
 request, a run, a source file's permalink. When an installed skill documents the URLs of the
 project's own application, link each of its entities too: the name to the entity's page, plus a
 second small link to the view holding the evidence for the row.
+
+## Code changes
+
+Illustrate each decision with a focused [Pierre](https://diffs.com/) diff. Show just the expression
+or block that changes, with one or two lines of context. Label illustrative pseudocode as such.
+Follow the diff with one sentence explaining what behaves differently for a concrete input.
+
+```html
+<div data-diff="queue.js">
+ function enqueue(job, delay) {
+-  schedule(job, delay || 500)
++  schedule(job, delay ?? 500)
+ }
+</div>
+<p>A delay of zero now runs the job immediately instead of waiting 500 ms.</p>
+```
+
+Use a filename for syntax highlighting (`example.txt` for pseudocode). The first column is a marker:
+`-` for removed, `+` for added, one space for context. Keep code indentation **after** the marker.
+Escape `&` and `<` as HTML text. The template supplies word highlights, the offline fallback and
+Markdown export from that same snippet. Check that the changed words are highlighted in the preview.
 
 ## Charts and graphs
 

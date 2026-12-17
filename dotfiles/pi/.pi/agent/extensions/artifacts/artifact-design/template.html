@@ -57,6 +57,7 @@ Diagrams (flows, architectures) are drawn with archify at build time and embedde
 Attributes
   data-state="key"    on a ui-input, ui-select, ui-toggle or ui-switch: a filter, kept in the URL hash
   data-select="label" on a <tr> or a .card: selectable (checkbox added); label unique on the page
+  data-diff="file.js" on a <div>: Pierre renders its text as a unified diff (see SKILL.md, Code changes)
   data-md="text"      replaces the element in Markdown exports
   data-export="skip"  leaves the element out of Markdown exports (on a <th>: its whole column)
   data-params         container for artifact.param controls
@@ -203,6 +204,11 @@ col.sel{width:36px}th.sel,td.sel{padding-right:0;text-overflow:clip}
 .archify-embed.page text[font-weight="600"]{font-weight:500}
 .archify-embed.page [data-node-id]>rect:not(.c-mask){filter:none}
 .archify-embed.page .c-lane{stroke-dasharray:none}
+div[data-diff]{--diffs-font-family:var(--font-mono);--diffs-font-size:14px;--diffs-line-height:24px;
+  --diffs-light-bg:var(--bg-card);--diffs-dark-bg:var(--bg-card);
+  margin:16px 0;padding:12px;background:var(--bg-card);border:1px solid var(--border-light);border-radius:var(--radius);
+  font:400 14px/24px var(--font-mono);letter-spacing:0;white-space:pre-wrap;overflow-wrap:anywhere;break-inside:avoid}
+div[data-diff].rendered{padding-inline:0}
 .chart{position:relative;width:100%;height:320px}
 .chart-fallback{margin:0;height:100%;overflow:auto;padding:16px;font:400 12px/1.5 var(--font-mono);color:var(--ink-secondary);background:var(--bg-raised);border-radius:var(--radius);white-space:pre}
 .toc{position:fixed;top:120px;z-index:5;max-height:calc(100vh - 160px);overflow:auto}
@@ -576,6 +582,33 @@ tr,.card,.metric,.chart,.archify-embed{break-inside:avoid}.archify-embed>svg{wid
     return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(o.label || 'trend')}">${body}</svg>`;
   }
 
+  // ---- Code changes ----
+  // Keep the signed snippet in the light DOM. Only the visual layer depends on Pierre and the CDN.
+  async function renderDiff(el) {
+    const source = el.textContent.replace(/^\n|\n$/g, '');
+    const fence = '`'.repeat(Math.max(3, ...Array.from(source.matchAll(/`+/g), m => m[0].length + 1)));
+    el.dataset.md = `${fence}diff\n${source}\n${fence}`;
+
+    const lines = source.split('\n');
+    if (lines.some(line => line && !/^[ +-]/.test(line))) return;
+
+    const file = omit => ({
+      name: el.dataset.diff,
+      contents: lines.filter(line => !line.startsWith(omit)).map(line => line.slice(1) + '\n').join(''),
+    });
+    const oldFile = file('+'), newFile = file('-');
+    if (oldFile.contents === newFile.contents) return;
+
+    const {preloadDiffHTML} = await import('https://cdn.jsdelivr.net/npm/@pierre/diffs@1.7.3/ssr/+esm');
+    const html = await preloadDiffHTML({oldFile, newFile, options: {
+      diffStyle: 'unified', diffIndicators: 'classic', lineDiffType: 'word', overflow: 'wrap',
+      disableFileHeader: true, disableLineNumbers: true, expandUnchanged: true,
+      theme: {light: 'github-light', dark: 'github-dark'}, themeType: document.documentElement.dataset.theme || 'system',
+    }});
+    el.attachShadow({mode: 'open'}).innerHTML = html;
+    el.classList.add('rendered');
+  }
+
   // ---- Markdown ----
   const BLOCK = new Set(('ADDRESS ARTICLE ASIDE BLOCKQUOTE DETAILS DIV DL FIELDSET FIGURE FIGCAPTION FOOTER FORM H1 H2 H3 H4 H5 H6 HEADER HR LI MAIN NAV OL P PRE SECTION TABLE UL'
     + ' UI-COLLAPSIBLE UI-COLLAPSIBLE-PANEL UI-TABS UI-TABS-PANEL').split(' '));
@@ -842,6 +875,9 @@ tr,.card,.metric,.chart,.archify-embed{break-inside:avoid}.archify-embed>svg{wid
   // ---- keep enhancements in sync with what the page script renders ----
   function refresh() {
     $$('[data-state]').forEach(el => bind(el));
+    for (const el of $$('div[data-diff]:not([data-md])', main)) {
+      renderDiff(el).catch(err => console.warn('Showing plain diff:', err));
+    }
     $$('.clip:not([title])', main).forEach(c => c.title = c.textContent.trim());
     enhanceSelect();
     buildToc();
