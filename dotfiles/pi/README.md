@@ -299,8 +299,8 @@ The first publish opens the browser (`PI_ARTIFACT_AUTO_OPEN=0` disables this), a
 the session's latest artifact (so `keybindings.json` unbinds the editor's `jumpForward`). The bundled
 `artifact-design` skill carries the page-building guidance.
 
-Run [`/artifact-showcase`](.pi/agent/extensions/artifacts/artifact-showcase.md) to check rendering
-against a fixed queue dashboard. This prompt asks Pi to generate a local page from the current
+Ask Pi to follow [`artifact-showcase.md`](.pi/agent/extensions/artifacts/artifact-showcase.md) to
+check rendering against a fixed queue dashboard. This prompt, not registered as a command, asks Pi to generate a local page from the current
 template, exercise its controls and exports, and report visual defects and skipped checks.
 
 | Command                                             | Effect                                                         |

@@ -437,7 +437,6 @@ export default function (pi: ExtensionAPI) {
 
   pi.on('resources_discover', () => ({
     skillPaths: [join(EXTENSION_DIR, 'artifact-design', 'SKILL.md')],
-    promptPaths: [join(EXTENSION_DIR, 'artifact-showcase.md')],
   }));
 
   pi.on('session_start', () => {
