@@ -55,11 +55,11 @@ test("fade moves a colour towards the background, and leaves other notations alo
   assert.equal(fade("#ffffff", "transparent", 0.5), "#ffffff");
 });
 
-test("windowStart keeps the selected row mid-window without running past either end", () => {
-  const starts = [0, 4, 5, 12, 19, -1].map((selectedRow) => windowStart(selectedRow, 20, 10));
+test("windowStart scrolls only far enough to reveal an offscreen selection", () => {
+  const starts = [0, 3, 4, 9, 13, 14, 19, -1].map((row) => windowStart(4, row, 20, 10));
 
-  assert.deepEqual(starts, [0, 0, 0, 7, 10, 0]);
-  assert.equal(windowStart(3, 4, 10), 0);
+  assert.deepEqual(starts, [0, 3, 4, 4, 4, 5, 10, 4]);
+  assert.equal(windowStart(4, 3, 4, 10), 0);
 });
 
 test("parseHunks keys a hunk by path and body, not by position", () => {

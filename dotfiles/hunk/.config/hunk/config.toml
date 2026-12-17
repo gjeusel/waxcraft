@@ -72,7 +72,7 @@ paths = ["~/src/waxcraft/hunk/extensions"]
 #
 # View
 #   1 / 2 / 0      layout: split / stack / auto
-#   s             toggle sidebar (file list)
+#   s             toggle file tree (click folders to fold, files or hunks to jump)
 #   t             open theme selector
 #   a             toggle AI / agent notes
 #   z             toggle unchanged context lines
@@ -93,13 +93,13 @@ paths = ["~/src/waxcraft/hunk/extensions"]
 #   d             switch between the architecture view (only changes of interface and
 #                 structure) and the strict view (details too)
 #   H             show (dimmed) or hide the viewed and noise hunks
-#   o             show or hide the hunk map, the right pane listing every hunk by file:
+#   o             show or hide hunk rows under every file (counts = viewed/total).
+#                 Clicking a hidden target shows hidden hunks, like H.
 #                 ◆ viewed by you · ● noise (amber "noise?" = the model was less sure) ·
 #                 ○ detail · ▲ interface (amber) or structure (red) · "·" not judged ·
 #                 ■ oversized: hidden unread, its file is too large to send (x keeps it)
 #   (marks persist in ~/.local/state/hunk/viewed-hunks.json; clear them from the
 #    Extensions menu, F10)
-#   Tab           toggle focus between files list / filter
 #   F10           open menus
 #   r             reload   (when refreshable)
 #   q             quit

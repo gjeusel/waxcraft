@@ -74,11 +74,14 @@ export function fade(color: string, background: string, amount: number): string 
   return `#${mixed.join("")}`;
 }
 
-/** The first of `height` rows to show out of `rowCount`, keeping the selected row mid-window. */
-export function windowStart(selectedRow: number, rowCount: number, height: number): number {
+/** Keep the tree still until the selection crosses a viewport edge. */
+export function windowStart(start: number, selectedRow: number, rowCount: number, height: number) {
   const lastStart = Math.max(0, rowCount - height);
+  if (selectedRow < 0 || height < 1) return Math.min(start, lastStart);
 
-  return Math.min(Math.max(0, selectedRow - Math.floor(height / 2)), lastStart);
+  const firstVisibleStart = selectedRow - height + 1;
+
+  return Math.min(lastStart, selectedRow, Math.max(start, firstVisibleStart));
 }
 
 /**
