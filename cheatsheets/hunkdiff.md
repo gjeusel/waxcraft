@@ -28,33 +28,22 @@ TUI diff review tool (`~/src/hunk`).
 | Key             | Action                                     |
 | --------------- | ------------------------------------------ |
 | `1` / `2` / `0` | Layout: split / stack / auto               |
-| `s`             | Toggle the file tree                       |
-| `o`             | Toggle hunk rows under all files           |
+| `s`             | Toggle sidebar                             |
 | `t`             | Theme selector                             |
 | `a`             | Toggle AI (agent) notes                    |
-| `z`             | Toggle unchanged context for selected hunk |
+| `Space` / `z`   | Toggle unchanged context for selected hunk |
 | `l`             | Toggle line numbers                        |
 | `w`             | Toggle line wrap                           |
 | `m`             | Toggle hunk headers (metadata)             |
 | `M`             | Toggle menu bar                            |
 | `e`             | Open selected file in `$EDITOR`            |
 
-## File tree
-
-All files stay expanded as you navigate. Collapsed files and folders show viewed/total hunks;
-fully viewed files are dimmed. Click a folder to fold or unfold it, or a file or hunk to jump.
-Clicking a hidden target shows hidden hunks until you press `H` to hide them again.
-
-`◆` viewed · `●` noise · `■` oversized · `○` detail · `▲` interface or structure · `·` not judged
-
 ## Review
 
 | Key      | Action                                                                 |
 | -------- | ---------------------------------------------------------------------- |
-| `/`      | Search diff content                                                    |
-| `x`      | Toggle viewed or keep a noise hunk visible (also `Space`)              |
-| `X`      | Toggle viewed for the current file                                     |
-| `H`      | Show or hide filtered hunks                                            |
+| `/`      | Focus file filter                                                      |
+| `Tab`    | Toggle files / filter focus                                            |
 | `c`      | Create review note                                                     |
 | `Ctrl+S` | Save draft note (while editing)                                        |
 | `Esc`    | Cancel draft note / close dialog / close menu                          |

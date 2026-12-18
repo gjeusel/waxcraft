@@ -4,11 +4,12 @@
 // Hidden hunks leave Hunk's presentation scope, so the built-in hunk and file jumps skip them.
 // The model also rates how far each hunk reaches. The architecture view, the default, hides the
 // details and keeps the changes of interface and structure; the strict view shows details too.
-// The files pane lists every hunk under its file, showing who settled it or how far it reaches.
+// A narrow map pane lists every hunk with who settled it, or how far it reaches.
 // A hunk is identified by its file path and body, not its index: it stays hidden across reloads
 // and Hunk runs for as long as its content is unchanged, and comes back once edited.
 import { homedir } from "node:os";
-import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { basename } from "node:path";
+import { useEffect, useSyncExternalStore } from "react";
 import type {
   ExtensionCommandContext,
   ExtensionDiffFile,
@@ -29,16 +30,16 @@ import type { ParsedHunk } from "./src/hunks.ts";
 import { loadMarks, resolveMarksPath, saveMarks, type MarksChange } from "./src/marks.ts";
 import { parseNoiseSettings, planNoiseRun, reachOf, toVerdict } from "./src/noise.ts";
 import type { NoiseSettings, Reach, Verdict } from "./src/noise.ts";
-import { reviewTree, treeRows } from "./src/tree.ts";
 
 const PANE_ID = "status";
+const MAP_PANE_ID = "map";
 const HIGHLIGHTER_ID = "dim";
 const TOGGLE_HIDDEN_COMMAND = "toggle-hidden";
 const TOGGLE_DETAILS_COMMAND = "toggle-details";
 
 // Hunk rejects a highlighter result above 2,000 ranges per file.
 const MAX_MARKS_PER_FILE = 2000;
-// How far the tree fades a noise hunk towards the background: it is hidden from the diff anyway.
+// How far the map fades a noise hunk towards the background: it is hidden from the diff anyway.
 const NOISE_FADE = 0.5;
 // From this probability up, a noise verdict is shown as sure.
 const SURE_NOISE = 0.98;
@@ -46,7 +47,7 @@ const SURE_NOISE = 0.98;
 const REDRAW_DELAY_MS = 50;
 
 /**
- * What the tree shows for a hunk; `noise?` is a noise verdict the model was less sure of, and
+ * What the map shows for a hunk; `noise?` is a noise verdict the model was less sure of, and
  * `oversized` a hunk hidden unread because its file is too large to send.
  */
 type HunkStatus = "viewed" | "noise" | "noise?" | "oversized" | Reach | "unjudged";
@@ -63,7 +64,7 @@ let noiseSettings: NoiseSettings = parseNoiseSettings({});
 let showHidden = false;
 /** The strict view shows details too; the architecture view, the default, hides them. */
 let showDetails = false;
-let showHunks = true;
+let showMap = true;
 /** The scope Hunk was last given, serialised; empty while it shows the whole review. */
 let appliedScope = "";
 /**
@@ -282,25 +283,18 @@ function findReplacementTarget(from: HunkTarget | null): HunkTarget | null {
   return findNearestUnviewedHunk(targets, selected, isTargetHidden);
 }
 
-type TreeTarget = HunkTarget | { fileId: string; hunkIndex: null };
-
-function select(navigation: ExtensionReviewNavigation, target: TreeTarget) {
-  if (target.hunkIndex === null) {
-    navigation.selectFile(target.fileId);
-    return;
-  }
-
+function select(navigation: ExtensionReviewNavigation, target: HunkTarget) {
   liveSelection = target;
   navigation.selectHunk(target.fileId, target.hunkIndex);
 }
 
 /**
- * Select a target once Hunk has redrawn, which also scrolls to it. Hunk only lets a drawn hunk be
+ * Select a hunk once Hunk has redrawn, which also scrolls to it. Hunk only lets a drawn hunk be
  * selected, and does not follow the selected one when the hunks around it come or go.
  */
 function revealLater(
   navigation: ExtensionReviewNavigation,
-  target: TreeTarget,
+  target: HunkTarget,
   isForced = false,
 ) {
   const reveal = ++revealCount;
@@ -317,31 +311,15 @@ function revealLater(
   }, REDRAW_DELAY_MS);
 }
 
-/** Only widen the scope for a jump Hunk could not otherwise make, just like pressing H. */
-function jumpFromTree(actions: ExtensionPaneProps["actions"], target: TreeTarget) {
-  const hidden =
-    target.hunkIndex === null
-      ? (hunksByFileId.get(target.fileId) ?? []).every((hunk) => isHidden(hunk.key))
-      : isTargetHidden(target);
-
-  if (appliedScope && hidden) {
-    showHidden = true;
-    applyScope(actions, null);
-    publish();
-    revealLater(actions, target, true);
-    return;
-  }
-
-  revealCount += 1;
-  select(actions, target);
-}
-
-/** The status row stays while it has something to say. Hunk owns the files pane toggle. */
+/** The status row and the map stay while they have something to say. */
 function syncPane(panes: ExtensionCommandContext["panes"]) {
   const hasMarks = reviewKeys().some((key) => isViewed(key) || marks.noise.has(key));
 
   if (hasMarks || noiseRun) panes.open(PANE_ID);
   else panes.close(PANE_ID);
+
+  if (hasMarks && showMap) panes.open(MAP_PANE_ID);
+  else panes.close(MAP_PANE_ID);
 }
 
 /**
@@ -503,7 +481,7 @@ function StatusPane(props: ExtensionPaneProps) {
   if (noiseRun) parts.push("judging…");
   else if (hasVerdicts && unjudgedCount > 0) parts.push(`${unjudgedCount} not judged`);
 
-  // The tree names each hunk's status; the row adds the probability behind a noise verdict.
+  // The map names each hunk's status; the row adds the probability behind a noise verdict.
   const selected = hunksByFileId.get(props.selectedFileId ?? "")?.[props.selectedHunkIndex ?? -1];
   const verdict = marks.noise.get(selected?.key ?? "");
   const reach = verdict ? reachOf(verdict) : null;
@@ -532,42 +510,9 @@ function StatusPane(props: ExtensionPaneProps) {
   );
 }
 
-function FilesPane({
-  actions,
-  selectedFileId,
-  selectedHunkIndex,
-  width,
-  height,
-  theme,
-}: ExtensionPaneProps) {
-  const currentVersion = useSyncExternalStore(subscribe, () => version);
-  const tree = useMemo(() => reviewTree(files, hunksByFileId, isViewed), [currentVersion]);
-  const [collapsed, setCollapsed] = useState(new Set<string>());
-  const [start, setStart] = useState(0);
-
-  useLayoutEffect(() => {
-    const selectedPath = files.find((file) => file.id === selectedFileId)?.path;
-    if (!selectedPath) return;
-
-    setCollapsed((paths) => {
-      const remaining = [...paths].filter((path) => !selectedPath.startsWith(path));
-      return remaining.length === paths.size ? paths : new Set(remaining);
-    });
-  }, [selectedFileId, selectedHunkIndex]);
-
-  const { rows, rowFor } = useMemo(
-    () => treeRows(tree, showHunks, collapsed),
-    [tree, showHunks, collapsed],
-  );
-  const selectedRow = rowFor(selectedFileId, selectedHunkIndex);
-  const pageSize = Math.max(0, height - 1);
-  const lastStart = Math.max(0, rows.length - pageSize);
-
-  useLayoutEffect(() => {
-    setStart((previous) => windowStart(previous, selectedRow, rows.length, pageSize));
-  }, [selectedRow, rows.length, pageSize]);
-
-  const progress = `${tree.viewed}/${tree.total}`;
+/** Every hunk of the review, one row each under its file, with its status. */
+function MapPane({ selectedFileId, selectedHunkIndex, width, height, theme }: ExtensionPaneProps) {
+  useSyncExternalStore(subscribe, () => version);
 
   // A transparent background names no colour to fade towards: assume the terminal's is plain.
   const isOpaque = theme.background.startsWith("#");
@@ -586,89 +531,40 @@ function FilesPane({
     unjudged: { glyph: "·", color: theme.muted },
   };
 
-  function activate(row: (typeof rows)[number]) {
-    if (row.kind === "folder") {
-      const next = new Set(collapsed);
-      if (row.expanded) next.add(row.path);
-      else next.delete(row.path);
-      setCollapsed(next);
-    } else if (row.kind === "file") {
-      jumpFromTree(actions, { fileId: row.file.id, hunkIndex: null });
-    } else {
-      jumpFromTree(actions, { fileId: row.fileId, hunkIndex: row.hunkIndex });
+  const rows: { text: string; color: string }[] = [];
+  let selectedRow = -1;
+  for (const file of files) {
+    const hunks = hunksByFileId.get(file.id) ?? [];
+    if (hunks.length === 0) continue;
+
+    rows.push({ text: ` ${basename(file.path)}`, color: theme.text });
+    for (const [hunkIndex, hunk] of hunks.entries()) {
+      const isSelected = file.id === selectedFileId && hunkIndex === selectedHunkIndex;
+      if (isSelected) selectedRow = rows.length;
+
+      const status = hunkStatus(hunk.key);
+      const { glyph, color } = looks[status];
+      const label = status === "unjudged" ? "" : status;
+      const line = String(hunk.line).padStart(4);
+      rows.push({ text: ` ${isSelected ? "▶" : " "} ${glyph}${line} ${label}`, color });
     }
   }
 
+  // The pane cannot follow the diff's scroll position, only its selection.
+  const start = windowStart(selectedRow, rows.length, height);
+
   return (
-    <box
-      style={{ flexDirection: "column", width, height, backgroundColor: theme.panel }}
-      onMouseScroll={(event) => {
-        const direction = event.scroll?.direction;
-        if (direction !== "up" && direction !== "down") return;
-
-        event.stopPropagation();
-        const step = direction === "up" ? -3 : 3;
-        setStart((previous) => Math.max(0, Math.min(lastStart, previous + step)));
-      }}
-    >
-      <box style={{ flexDirection: "row", height: 1, justifyContent: "space-between" }}>
-        <text content=" Files" fg={theme.accent} />
+    <box style={{ flexDirection: "column", width, height, backgroundColor: theme.panel }}>
+      {rows.slice(start, start + height).map((row, index) => (
         <text
-          content={width >= progress.length + 15 ? `${progress} viewed ` : `${progress} `}
-          fg={theme.muted}
+          key={start + index}
+          content={row.text.slice(0, width)}
+          style={{
+            fg: row.color,
+            bg: start + index === selectedRow ? theme.panelAlt : theme.panel,
+          }}
         />
-      </box>
-      {rows.slice(start, start + pageSize).map((row, index) => {
-        const selected = start + index === selectedRow;
-        const indent = " ".repeat(Math.min(row.depth * 2, Math.max(0, width - 19)));
-        let label: string;
-        let color: string;
-        let suffix = "";
-
-        if (row.kind === "hunk") {
-          const status = hunkStatus(row.hunk.key);
-          const look = looks[status];
-          const line = String(row.hunk.line).padStart(4);
-          label = `${selected ? "▶" : " "} ${look.glyph}${line} ${status === "unjudged" ? "" : status}`;
-          color = look.color;
-        } else {
-          const complete = row.total > 0 && row.viewed === row.total;
-          const active = row.kind === "file" && row.file.id === selectedFileId;
-          const expandable = row.kind === "folder" || (showHunks && row.total > 0);
-          const arrow = expandable ? (row.expanded ? "▾" : "▸") : " ";
-          label = ` ${selected ? "▶" : arrow} ${row.name}`;
-          color = complete ? theme.muted : active ? theme.accent : theme.text;
-
-          if (!row.expanded && row.total > 0) suffix = `${row.viewed}/${row.total}`;
-          else if (row.kind === "file") {
-            const { additions, deletions } = row.file.stats;
-            if (additions || deletions) suffix = `+${additions} -${deletions}`;
-          }
-        }
-
-        return (
-          <box
-            key={start + index}
-            style={{
-              flexDirection: "row",
-              height: 1,
-              backgroundColor: selected ? theme.panelAlt : theme.panel,
-            }}
-            onMouseDown={(event) => {
-              if (event.button === 0) activate(row);
-            }}
-          >
-            <text
-              content={indent + label}
-              fg={color}
-              wrapMode="none"
-              truncate
-              style={{ flexGrow: 1, flexShrink: 1 }}
-            />
-            {suffix && <text content={` ${suffix} `} fg={theme.muted} style={{ flexShrink: 0 }} />}
-          </box>
-        );
-      })}
+      ))}
     </box>
   );
 }
@@ -677,12 +573,11 @@ export default function (hunk: HunkExtensionAPI) {
   noiseSettings = parseNoiseSettings(hunk.config);
 
   hunk.registerPane({
-    id: "files",
-    title: "Files",
-    replaces: "hunk:files",
-    placement: "left",
-    width: { preferred: 34, min: 22, max: 60 },
-    component: FilesPane,
+    id: MAP_PANE_ID,
+    title: "Hunk map",
+    placement: "right",
+    width: { preferred: 22, min: 16, max: 40 },
+    component: MapPane,
   });
 
   hunk.registerPane({
@@ -838,10 +733,10 @@ export default function (hunk: HunkExtensionAPI) {
   );
 
   hunk.registerCommand(
-    { id: "toggle-map", title: "Show or hide hunks in the file tree", key: "o" },
-    () => {
-      showHunks = !showHunks;
-      publish();
+    { id: "toggle-map", title: "Show or hide the hunk map", key: "o" },
+    (ctx) => {
+      showMap = !showMap;
+      syncPane(ctx.panes);
     },
   );
 
