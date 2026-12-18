@@ -349,7 +349,11 @@ local function orbit_runs(dir)
   end
 
   file:close()
-  local node = rex.exec.session({ "sh", "-c", "command -v node" }, { timeout = 5 })
+
+  -- Older Rex builds have no `rex.exec.session`: run it locally through a login shell instead.
+  local probe = { "sh", "-c", "command -v node" }
+  local node = type(rex.exec.session) == "function" and rex.exec.session(probe, { timeout = 5 })
+    or rex.exec({ "zsh", "-lc", "command -v node" }, { timeout = 5 })
 
   return node ~= nil and node.ok
 end
