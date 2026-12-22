@@ -73,7 +73,7 @@ Then select **Claude Code Subscription (Experimental)** in Pi:
 
 ```text
 /claude-code-status
-/model claude-code/claude-opus-5-5
+/model claude-code/claude-opus-5-6
 ```
 
 The provider uses Claude Code's login, not Pi's `/login anthropic`. It ignores
