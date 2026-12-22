@@ -9,6 +9,7 @@ import {
   agentLabels,
   agentState,
   checkModel,
+  resolveThinking,
   createMergeWatch,
   fireRecordOf,
   firedSessionsOf,
@@ -98,10 +99,10 @@ test('fire.json gives the reviewers by provider, with a default', () => {
   // The tracked configuration itself.
   const config = loadConfig(fileURLToPath(new URL('../../fire.json', import.meta.url)));
 
-  assert.equal(config.model, 'claude-code/claude-opus-5-5');
-  assert.deepEqual(config.workerModels, { 'claude-code/claude-fable-5-2': 'claude-code/claude-opus-5-5' });
+  assert.equal(config.model, 'claude-code/claude-opus-5-6');
+  assert.deepEqual(config.workerModels, { 'claude-code/claude-fable-5-2': 'claude-code/claude-opus-5-6' });
   assert.deepEqual(reviewersFor(config, 'claude-code'), { standard: 'openai-codex/gpt-6.3-astra', thorough: 'openai-codex/gpt-6.3-astra' });
-  assert.deepEqual(reviewersFor(config, 'openai-codex'), { standard: 'claude-code/claude-opus-5-5', thorough: 'claude-code/claude-fable-5-2' });
+  assert.deepEqual(reviewersFor(config, 'openai-codex'), { standard: 'claude-code/claude-opus-5-6', thorough: 'claude-code/claude-fable-5-2' });
 });
 
 test('a malformed fire.json is rejected', () => {
@@ -358,6 +359,15 @@ test('a model unknown to the session is looked up again after one refresh of its
 
   await assert.rejects(checkModel(unknown.registry, 'nope', 'worker'), /unknown worker model nope/);
   assert.deepEqual(unknown.refreshed, [['openai-codex']]);
+});
+
+test('a named thinking level must be supported by the model, an inherited one is clamped', () => {
+  const model = { provider: 'p', id: 'm', reasoning: true, thinkingLevelMap: { xhigh: 'xhigh' } } as unknown as Parameters<typeof resolveThinking>[0];
+
+  assert.equal(resolveThinking(model, 'xhigh', 'high'), 'xhigh');
+  assert.equal(resolveThinking(model, undefined, 'low'), 'low');
+  assert.equal(resolveThinking(model, undefined, 'max'), 'xhigh');
+  assert.throws(() => resolveThinking(model, 'max', 'high'), /p\/m has no thinking level max: it supports off, minimal, low, medium, high, xhigh/);
 });
 
 test('the brief is the last argument, after the end of options', () => {

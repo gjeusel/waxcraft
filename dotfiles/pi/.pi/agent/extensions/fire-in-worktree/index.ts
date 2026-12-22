@@ -34,6 +34,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { clampThinkingLevel, getSupportedThinkingLevels, type Api, type Model, type ModelThinkingLevel } from '@earendil-works/pi-ai';
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Text } from '@earendil-works/pi-tui';
 import { Type } from 'typebox';
@@ -180,6 +181,20 @@ const fireSchema = Type.Object(
       Type.String({
         description: 'Model of the fired agent, as "provider/modelId", only when the user names one; default from fire.json (Opus).',
       }),
+    ),
+    thinking: Type.Optional(
+      Type.Union(
+        [
+          Type.Literal('off'),
+          Type.Literal('minimal'),
+          Type.Literal('low'),
+          Type.Literal('medium'),
+          Type.Literal('high'),
+          Type.Literal('xhigh'),
+          Type.Literal('max'),
+        ],
+        { description: "Thinking level of the fired agent, only when the user names one; default this session's level." },
+      ),
     ),
     workerModel: Type.Optional(
       Type.String({
@@ -356,6 +371,21 @@ export async function checkModel(registry: Pick<ExtensionContext['modelRegistry'
   if (!registry.find(provider, modelId)) throw new Error(`unknown ${role} model ${ref}`);
 
   return ref;
+}
+
+/**
+ * The thinking level of the fired agent. A level the user named must be one the model supports, while
+ * the inherited one is clamped to the model, as pi does at startup.
+ */
+export function resolveThinking(model: Model<Api>, requested: ModelThinkingLevel | undefined, inherited: ModelThinkingLevel): ModelThinkingLevel {
+  if (!requested) return clampThinkingLevel(model, inherited);
+
+  const supported = getSupportedThinkingLevels(model);
+  if (!supported.includes(requested)) {
+    throw new Error(`${model.provider}/${model.id} has no thinking level ${requested}: it supports ${supported.join(', ')}`);
+  }
+
+  return requested;
 }
 
 function glabSkillDir(pi: ExtensionAPI): string {
@@ -735,6 +765,7 @@ export default function (pi: ExtensionAPI) {
       'fire: Pass `issue` when the user names one. Otherwise write `newIssue` yourself from this conversation, without a subagent; read the glab skill\'s references/team-and-labels.md first unless you already know its labels. The tool creates the issue, its branch, and a draft MR, assigned to the user, in seconds; an invalid label fails fast with the existing ones.',
       'fire: The agent inherits this conversation up to the user\'s request. Write `task` as a self-contained brief of the goal and what was settled. Set `review` and `autoMerge` only from what the user says.',
       'fire: By default the agent runs on Opus and implements the change itself; on Fable, only when the user asks for it, it delegates implementation to Opus subagents. Its work is reviewed by GPT Astra (fire.json). Set `model`, `workerModel` (or "none"), or `reviewer` only when the user asks for other models; their request overrides these defaults.',
+      'fire: Set `thinking` when the user names a thinking level for the agent ("on xhigh", "with max thinking"); otherwise leave it out, and the agent runs at this session\'s level.',
       'fire: Once it returns, reply with the message its result prescribes, in that exact shape, and do not work on that task in this session.',
       'fire: Set `host` only when the user names a Rex host to fire on, as in "fire on <host>", "/fire … on <host>", or "@<host>": the agent then runs there, its issue, branch, and MR still opened from here.',
     ],
@@ -754,6 +785,10 @@ export default function (pi: ExtensionAPI) {
       const modelRef = params.model ?? config.model ?? currentModel;
       if (!modelRef) throw new Error('fire needs a model for the new agent: none in fire.json, nor a current one');
       const model = await checkModel(ctx.modelRegistry, modelRef, 'agent', signal);
+      const slash = model.indexOf('/');
+      const agentModel = ctx.modelRegistry.find(model.slice(0, slash), model.slice(slash + 1));
+      if (!agentModel) throw new Error(`unknown agent model ${model}`);
+      const thinking = resolveThinking(agentModel, params.thinking, pi.getThinkingLevel());
 
       const workerRef = params.workerModel ?? config.workerModels[model];
       const workerModel = workerRef && workerRef !== 'none' ? await checkModel(ctx.modelRegistry, workerRef, 'worker', signal) : undefined;
@@ -879,7 +914,6 @@ export default function (pi: ExtensionAPI) {
 
         signal?.throwIfAborted();
         progress(`Opening the Rex tab ${host ? `${host} › ` : ''}${REX_SESSION} › ${branch}…`);
-        const thinking = pi.getThinkingLevel();
         if (onHost) {
           tab = await openRexTab(branch, worktree, hostPiCommand(sessionFile, model, thinking, brief), sessionExists, onHost.host);
           await confirmHostStart(onHost.host, tab.block, brief, signal);
@@ -922,7 +956,7 @@ export default function (pi: ExtensionAPI) {
         issueUrl: opened.issue.web_url,
         rexSession: host ? `${host} › ${REX_SESSION}` : REX_SESSION,
         branch,
-        models: [modelId(model), `workers ${workerModel ? modelId(workerModel) : 'none'}`, `review ${reviewer ? modelId(reviewer) : 'none'}`].join(', '),
+        models: [`${modelId(model)} (${thinking})`, `workers ${workerModel ? modelId(workerModel) : 'none'}`, `review ${reviewer ? modelId(reviewer) : 'none'}`].join(', '),
         mergeLine: params.autoMerge ? '● auto-merge · once the agent publishes the MR' : '○ no auto-merge · the MR will wait for your review',
         setupLine: setupFailure ? '\n⚠ worktree setup failed · the agent fixes its environment first' : '',
         sessionFile: host ? `${sessionFile}, on ${host}, forked into a session of the worktree there` : sessionFile,

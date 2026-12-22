@@ -641,7 +641,7 @@ task to a new pi running on its own:
    missing, without stealing focus): find it with Go to Anything (Rex's "New quick switcher"). It runs
    `nice -n 10 pi` through `zsh -i`, so that `~/.zshrc` exports are present and agents running tests
    leave the machine responsive, with the model of [`fire.json`](.pi/agent/fire.json) (the parent's
-   when absent) and the parent's thinking level. The tool waits for the
+   when absent) and the parent's thinking level, unless your request names one. The tool waits for the
    agent to take its session lock; if it does not start, the tool fails with what the pane shows,
    closes the tab, and removes the worktree. The issue, branch, and MR stay, and the error tells the
    model to retry with that `issue` rather than create a second one.
@@ -672,7 +672,8 @@ agent's `model` (Opus, implementing the change itself), the subagents' model by 
 (`default` for the others), `standard` unless you ask for a `thorough` review, or for none (GPT
 Astra for a Claude agent). Naming other
 models in your request overrides them, through the tool's `model`, `workerModel` (`none` for no
-delegation), and `reviewer` parameters.
+delegation), and `reviewer` parameters. Naming a thinking level (`/fire #123 on xhigh`) sets the
+agent's through `thinking`; one its model does not support fails before anything is created.
 With `autoMerge` (only when you ask), the agent then runs `glab_task.py merge`.
 
 Both ends report in a fixed shape. [`handoff.md`](.pi/agent/extensions/fire-in-worktree/handoff.md)
