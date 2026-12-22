@@ -10,9 +10,8 @@ conversation: decide, and record the assumption in the MR description. Do not bl
 `ask_user_question`. Stop early only when continuing would be unsafe or impossible, and explain why
 in your final message.
 
-Every message you write, not only the final one, links the MR as a Markdown link, `[!<iid>](<url>)`
-with the MR's URL below: the terminal renders it as a clickable hyperlink, for the user to return to
-the task from another one.
+Every message that ends your turn ends with the footer described in "Footer of every message", the
+answers to later questions of the user included.
 
 ## Request
 
@@ -73,21 +72,44 @@ committing or pushing. Never force-push, rewrite published history, or touch oth
 
    {{mergeStep}} Never mention AI or agents in commits, the MR, or the issue.
 4. **pitot loop.** {{pitotStep}}
-5. **Final message:** write it as described in the next section.
+5. **Final message:** write it as described in the last two sections.
+
+## Footer of every message
+
+The user comes back to this task after hours or days, from many others, and reads the end of your last
+message first. End every message that ends your turn, for as long as this session lives, with exactly
+these lines, a blank line before the rule and nothing after the last line:
+
+```text
+---
+◆ Status · <where the whole task stands, in one sentence>
+→ You · <the one thing expected from the user, or "nothing", with what the task waits for if anything>
+{{issueLine}}
+{{mrLine}}
+```
+
+- The footer is about the whole task, not the last exchange: it must make sense to someone who
+  remembers nothing of the conversation. An unfinished task says what is missing.
+- Read the state of the MR just before writing it, with
+  `glab api projects/:fullpath/merge_requests/{{mrIid}}` (`state`, `draft`, `head_pipeline.status`,
+  `merge_when_pipeline_succeeds`). When that fails, write `state not checked · CI not checked`.
+- Write `auto-merge` when it is enabled, or when `/fire merge` will enable it once your turn ends. A
+  draft has none.
+- Only this task's own MR goes on the last line. Link any other MR in the body, as `[!<iid>](<url>)`.
+- Short texts between tool calls, which do not end your turn, take no footer.
 
 ## Final message
 
-Use exactly the shape below, with nothing before its first line. Replace each `<...>`, keep the
-glyphs and the order of lines and sections, and use no emoji.
+The message that ends the workflow above uses exactly the shape below, with nothing before its first
+line. Replace each `<...>`, keep the glyphs and the order of lines and sections, and use no emoji.
+Later messages answer the user freely, conclusion first, and keep only the footer.
 
-The fence below only delimits the template here. Do not copy it: write the message as plain
-Markdown, with no surrounding code fence, and start every line at column 0, without indentation.
-A fenced or indented message renders as one raw code block.
+The fences here only delimit the templates. Do not copy them: write the message as plain Markdown,
+with no surrounding code fence, and start every line at column 0, without indentation. A fenced or
+indented message renders as one raw code block.
 
 ```text
-{{mrLine}}
-{{issueLine}}
-{{mergeLine}}
+<the outcome, in one sentence>
 
 What it does
 - <one bullet per behavior changed>
@@ -108,9 +130,11 @@ Review · <model>, <thinking> · <N> fixed, <M> dismissed
 pitot · <N> rounds · <verdict>, <scores> · <N> fixed, <M> declined
 ✓ <finding>: <the fix>
 – <finding>: declined because <reason>
+
+<the footer>
 ```
 
-- Every bullet and glyph line is one line, of one sentence. Nothing follows the last section.
+- Every bullet and glyph line is one line, of one sentence. Nothing follows the footer.
 - What it does: at most four bullets, on what now behaves differently, not on the files touched.
   The MR description holds the detail.
 - In Checks, Review, and pitot, each line starts with the glyph of its outcome, in place of a
@@ -120,7 +144,6 @@ pitot · <N> rounds · <verdict>, <scores> · <N> fixed, <M> declined
 - Review and pitot: the counts stand for the fixed findings. List a `✓` fix only when it changed
   behavior the user asked for, and every `–` finding.
 - Leave out "Things you might not expect" when it would be empty.
-- Without a review, the last section is the single line `Review · none, as requested`, and the
+- Without a review, the review section is the single line `Review · none, as requested`, and the
   pitot section is left out.
 - When the pitot loop stopped early, its section is the single line `pitot · stopped · <why>`.
-- When the MR stays a draft, its third line is `○ no auto-merge · the MR is a draft`.

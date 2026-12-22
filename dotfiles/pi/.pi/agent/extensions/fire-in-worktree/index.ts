@@ -22,8 +22,8 @@
  * auto-merge on that MR, then closes the pane once it merged. An agent fired with `autoMerge` runs
  * `/fire merge` by itself once its run settles, so that its tab closes once its MR merged.
  *
- * A fired agent marks its Rex tab when it settles (✓ done, ⚠ failed), and a session that fired agents
- * shows their count in its footer.
+ * A fired agent keeps its MR and issue pinned above its editor and marks its Rex tab when it settles
+ * (✓ done, ⚠ failed); a session that fired agents shows their count in its footer.
  *
  * Modules: config (fire.json), repo (clones, worktrees, trust), session (session files and their
  * records), rex (tabs and panes), gitlab (MR states), merge-watch (`/fire merge`), report (states and
@@ -36,14 +36,14 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { clampThinkingLevel, getSupportedThinkingLevels, type Api, type Model, type ModelThinkingLevel } from '@earendil-works/pi-ai';
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { Text } from '@earendil-works/pi-tui';
+import { Text, truncateToWidth } from '@earendil-works/pi-tui';
 import { Type } from 'typebox';
 import { loadConfig, reviewersFor, type Review } from './config.ts';
 import { errorText, LONG_TIMEOUT_MS, run, runOrThrow } from './exec.ts';
 import { describeMr, gitlabGet, mrStates, originMrStates, type Mr } from './gitlab.ts';
 import { createMergeWatch, type MergeWatch } from './merge-watch.ts';
 import { agentClones, createWorktree, ensureClone, httpsOrigin, isTrustedClone, listLinkedWorktrees, originPath, resolveRepo } from './repo.ts';
-import { agentLabels, agentState, firedStatus, pingReport, pruneLabel, switchLabels, SWITCH_TO_PARENT, type AgentRow, type AgentState, type PingRow } from './report.ts';
+import { agentLabels, agentState, firedStatus, pingReport, pinnedLine, pruneLabel, switchLabels, SWITCH_TO_PARENT, type AgentRow, type AgentState, type PingRow } from './report.ts';
 import {
   closeTabs,
   copyToHost,
@@ -101,6 +101,7 @@ export * from './session.ts';
 
 const STATUS_KEY = 'fire';
 const WATCH_INTERVAL_MS = 15_000;
+const PINNED_KEY = 'fire-pinned';
 const MERGE_STATUS_KEY = 'fire-merge';
 // The choices offered when `/fire merge` finds merge conflicts, the default first.
 const CONFLICT_CHOICES = { fixAndMerge: 'Yes, fix them and merge', fixOnly: 'Yes, fix them only', no: 'No' } as const;
@@ -854,6 +855,9 @@ export default function (pi: ExtensionAPI) {
         rmSync(issueDir, { recursive: true, force: true });
       }
       const branch = opened.branch.name;
+      // The last two lines of every message about the task, here and in the agent's session.
+      const issueLine = `◇ [#${opened.issue.iid}](${opened.issue.web_url})  ${opened.issue.title}`;
+      const mrLink = `⎇ [!${opened.mr.iid}](${opened.mr.web_url})`;
 
       const request = findRequest(ctx.sessionManager.getBranch());
       const clone = onHost?.repo ?? layout.clone;
@@ -874,7 +878,8 @@ export default function (pi: ExtensionAPI) {
         }
 
         signal?.throwIfAborted();
-        const entry = { worktree, clone, issue: opened.issue.iid, branch, autoMerge: params.autoMerge ?? false };
+        const pinned = { issueTitle: opened.issue.title, issueUrl: opened.issue.web_url, mr: opened.mr.iid, mrUrl: opened.mr.web_url };
+        const entry = { worktree, clone, issue: opened.issue.iid, branch, autoMerge: params.autoMerge ?? false, pinned };
         if (onHost) {
           // Forked here with the same cut as a local fire, then copied: the host's pi forks the copy
           // into a session of its own.
@@ -903,12 +908,9 @@ export default function (pi: ExtensionAPI) {
             ? `the worktree's pre-start hooks (env files, venv) failed. Fix the environment before anything else:\n\n  \`\`\`text\n${setupFailure.replace(/^/gm, '  ')}\n  \`\`\``
             : "the worktree's pre-start hooks (env files, venv) succeeded.",
           ...steps,
-          // The fixed head of the agent's final message: the same three lines, in this order, on every run.
-          mrLine: `⎇ [!${opened.mr.iid}](${opened.mr.web_url})  <ready | draft: why>`,
-          issueLine: `◇ [#${opened.issue.iid}](${opened.issue.web_url})  ${opened.issue.title}`,
-          mergeLine: params.autoMerge
-            ? '● auto-merge · merges when the pipeline on <short sha> passes'
-            : '○ no auto-merge · waiting for your review',
+          mrIid: String(opened.mr.iid),
+          issueLine,
+          mrLine: `${mrLink}  <ready | draft | merged | closed> · CI <green | running | failed | none> · <auto-merge | no auto-merge>`,
         });
         const brief = onHost ? withHostSection(rendered, onHost, layout.userCheckout) : rendered;
 
@@ -948,16 +950,11 @@ export default function (pi: ExtensionAPI) {
 
       const modelId = (ref: string) => ref.slice(ref.indexOf('/') + 1);
       const handoff = renderTemplate(handoffTemplate, {
-        mrIid: String(opened.mr.iid),
-        mrState: opened.mr.draft ? 'draft' : 'ready',
-        mrUrl: opened.mr.web_url,
-        issueIid: String(opened.issue.iid),
-        issueTitle: opened.issue.title,
-        issueUrl: opened.issue.web_url,
+        issueLine,
+        mrLine: `${mrLink}  ${opened.mr.draft ? 'draft' : 'ready'} · CI not checked · ${params.autoMerge ? 'auto-merge once published' : 'no auto-merge'}`,
         rexSession: host ? `${host} › ${REX_SESSION}` : REX_SESSION,
         branch,
         models: [`${modelId(model)} (${thinking})`, `workers ${workerModel ? modelId(workerModel) : 'none'}`, `review ${reviewer ? modelId(reviewer) : 'none'}`].join(', '),
-        mergeLine: params.autoMerge ? '● auto-merge · once the agent publishes the MR' : '○ no auto-merge · the MR will wait for your review',
         setupLine: setupFailure ? '\n⚠ worktree setup failed · the agent fixes its environment first' : '',
         sessionFile: host ? `${sessionFile}, on ${host}, forked into a session of the worktree there` : sessionFile,
       });
@@ -1322,6 +1319,11 @@ export default function (pi: ExtensionAPI) {
     const isSubagent = parentSession !== undefined && dirname(parentSession) === dirname(sessionFile);
     if (!isSubagent) firedBranch = fired.branch;
 
+    const line = pinnedLine(fired);
+    if (line && !isSubagent && ctx.hasUI) {
+      ctx.ui.setWidget(PINNED_KEY, (_tui, theme) => ({ render: (width) => [truncateToWidth(theme.fg('muted', ` ${line}`), width, '…')], invalidate: () => {} }));
+    }
+
     const owner = lockSession(lockFileOf(sessionFile));
     if (owner) {
       ctx.ui.notify(`This session is already open in pi (pid ${owner}), probably in the Rex session ${REX_SESSION}: quit here and jump there.`, 'error');
@@ -1342,6 +1344,7 @@ export default function (pi: ExtensionAPI) {
     stopWatching();
     stopMergeWatch();
     ctx.ui.setStatus(MERGE_STATUS_KEY, undefined);
+    ctx.ui.setWidget(PINNED_KEY, undefined);
     pendingMerge = false;
     sessionGeneration += 1;
     watched.clear();

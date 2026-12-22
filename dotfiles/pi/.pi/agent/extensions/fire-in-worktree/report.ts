@@ -1,5 +1,6 @@
+import { hyperlink } from '@earendil-works/pi-tui';
 import type { Tab, TabState } from './rex.ts';
-import { lockOwner, type FireDetails } from './session.ts';
+import { lockOwner, type FireDetails, type FireEntry } from './session.ts';
 
 const PING_EXCERPT_CHARS = 400;
 
@@ -73,6 +74,13 @@ export function switchLabels(fires: readonly FireDetails[], states: ReadonlyMap<
   return hasParent ? [SWITCH_TO_PARENT, ...children] : children;
 }
 
+/** The line pinned above a fired agent's editor. The MR leads: a narrow pane cuts the title. */
+export function pinnedLine({ issue, pinned }: FireEntry): string | undefined {
+  if (!pinned) return undefined;
+
+  return `⎇ ${hyperlink(`!${pinned.mr}`, pinned.mrUrl)} · ◇ ${hyperlink(`#${issue}`, pinned.issueUrl)} ${pinned.issueTitle}`;
+}
+
 /** What `/fire ping` tells of one fired agent. */
 export interface PingRow {
   state: AgentState;
@@ -95,6 +103,25 @@ function ago(date: Date, now: Date): string {
   return `${Math.round(minutes / (24 * 60))} d ago`;
 }
 
+function excerptOf(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+
+  return flat.length > PING_EXCERPT_CHARS ? `${flat.slice(0, PING_EXCERPT_CHARS).trimEnd()}…` : flat;
+}
+
+/**
+ * The lines quoted of an agent's last message: its first paragraph, then the status and next step of
+ * the footer brief.md prescribes. The pane of an agent on a host gives the footer alone, on one line.
+ */
+function messageExcerpt(message: string): string[] {
+  const footerStart = message.lastIndexOf('◆ Status · ');
+  const footer = footerStart < 0 ? null : /^◆ Status · (.+?)\s+→ You · (.+?)\s+◇ /s.exec(message.slice(footerStart));
+  const body = footer ? message.slice(0, footerStart).replace(/-{3,}\s*$/, '') : message;
+  const paragraph = body.trim().split(/\n\s*\n/)[0];
+
+  return [paragraph, footer && `◆ ${footer[1]}`, footer && `→ You · ${footer[2]}`].flatMap((line) => (line ? [excerptOf(line)] : []));
+}
+
 /** The report of `/fire ping`, as Markdown: one item per agent, in the order they were fired. */
 export function pingReport(rows: readonly PingRow[], now: Date): string {
   const counts = (['working', 'running', 'done', 'failed', 'stopped'] as const)
@@ -107,12 +134,10 @@ export function pingReport(rows: readonly PingRow[], now: Date): string {
     const head = [`${STATE_ICONS[row.state]} ${row.state}`, `#${row.issue} ${row.issueTitle}`, mr, row.active && ago(row.active, now)].filter(Boolean).join(' · ');
     if (!row.lastMessage) return `- ${head}`;
 
-    // Its first paragraph: an agent's report leads with its conclusion.
-    const paragraph = row.lastMessage.trim().split(/\n\s*\n/)[0];
-    const flat = paragraph.split('\n').map((line) => line.trim()).join(' ');
-    const excerpt = flat.length > PING_EXCERPT_CHARS ? `${flat.slice(0, PING_EXCERPT_CHARS).trimEnd()}…` : flat;
+    // Hard breaks between the quoted lines, which Markdown would otherwise join.
+    const quoted = messageExcerpt(row.lastMessage).map((line) => `  > ${line}`);
 
-    return `- ${head}\n  > ${excerpt}`;
+    return `- ${head}\n${quoted.join('  \n')}`;
   });
 
   return [`Fired agents of this session: ${counts.join(', ')}.`, '', ...items].join('\n');

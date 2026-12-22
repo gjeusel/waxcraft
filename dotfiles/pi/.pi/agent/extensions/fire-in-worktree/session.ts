@@ -12,6 +12,8 @@ export interface FireEntry {
   branch: string;
   /** The user asked for the MR to be merged: `/fire merge` runs by itself once the agent settles. */
   autoMerge?: boolean;
+  /** What the line pinned above the editor shows; absent from the agents fired before it existed. */
+  pinned?: { issueTitle: string; issueUrl: string; mr: number; mrUrl: string };
 }
 
 /** The `fire` tool's result details. */

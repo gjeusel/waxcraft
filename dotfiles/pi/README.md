@@ -677,9 +677,24 @@ agent's through `thinking`; one its model does not support fails before anything
 With `autoMerge` (only when you ask), the agent then runs `glab_task.py merge`.
 
 Both ends report in a fixed shape. [`handoff.md`](.pi/agent/extensions/fire-in-worktree/handoff.md)
-is the tool's result in the launching session: the MR, issue, Rex tab, models, and merge lines,
-filled in by the tool, then the reply the model completes with them (**Brief**, and **Not covered**
-when something stays with you). The last section of `brief.md` shapes the agent's final message.
+is the tool's result in the launching session: the reply the model completes (**Brief**, and **Not
+covered** when something stays with you), its Rex, issue, and MR lines filled in by the tool. The
+last section of `brief.md` shapes the agent's final message.
+
+Every message that ends a turn of the agent, follow-ups included, ends with the same footer, as the
+handoff does, so that you can come back to a task by reading the end of its pane:
+
+```text
+---
+◆ Status · <where the task stands>
+→ You · <what is expected from you, or "nothing">
+◇ #<issue>  <title>
+⎇ !<mr>  ready · CI green · no auto-merge
+```
+
+The extension also pins `⎇ !<mr> · ◇ #<issue> <title>` above the agent's editor, whatever the model
+writes. Agents on a host, whose pi lacks this extension, and those fired before the pinned line
+existed do not show it.
 
 The `/fire` command:
 
@@ -782,8 +797,8 @@ Showing another Rex session needs Remote Control, as for the list.
 
 `/fire ping` reports on the agents fired from this session only, in the order they were fired: state,
 issue, MR (draft or ready, pipeline status, conflicts; merged or closed), time since the agent last
-wrote to its session, and the first paragraph of its last message (none until it has written one
-of its own). The report is a message of the conversation,
+wrote to its session, and, from its last message, the first paragraph and the footer's status and
+next step (none until it has written one of its own; the footer only for an agent on a host). The report is a message of the conversation,
 so the model reads it too and the session can pilot its agents from it; no turn starts, ask your
 question next. In a fired agent's session, the fires inherited from the session that fired it are
 left out, here and in the footer's count.

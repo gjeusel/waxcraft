@@ -37,6 +37,7 @@ import {
   parseTabLabel,
   piCommand,
   pingReport,
+  pinnedLine,
   readPaneRecord,
   renderTemplate,
   requestText,
@@ -168,23 +169,24 @@ test('lists the linked worktrees of a clone with their branch', () => {
 
 test('brief.md uses only the values the tool provides, and values are not expanded again', () => {
   const template = readFileSync(new URL('brief.md', import.meta.url), 'utf8');
-  const keys = ['request', 'task', 'worktree', 'clone', 'userCheckout', 'issue', 'issueIid', 'mr', 'branch', 'glabTask', 'setup', 'workersStep', 'reviewStep', 'mergeStep', 'pitotStep', 'mrLine', 'issueLine', 'mergeLine'];
+  const keys = ['request', 'task', 'worktree', 'clone', 'userCheckout', 'issue', 'issueIid', 'mr', 'branch', 'glabTask', 'setup', 'workersStep', 'reviewStep', 'mergeStep', 'pitotStep', 'mrIid', 'issueLine', 'mrLine'];
   const values = Object.fromEntries(keys.map((key) => [key, `<${key} {{task}}>`]));
 
   const brief = renderTemplate(template, values);
   assert.match(brief, /<request \{\{task\}\}>/);
   assert.doesNotMatch(brief.replaceAll('{{task}}', ''), /\{\{/);
+  assert.match(brief, /\n---\n◆ Status · .+\n→ You · .+\n<issueLine .+\n<mrLine .+\n```/);
   assert.throws(() => renderTemplate('{{missing}}', values), /unknown placeholder \{\{missing\}\}/);
 });
 
-test('handoff.md uses only the values the tool provides, and its head is fixed', () => {
+test('handoff.md uses only the values the tool provides, and its footer is fixed', () => {
   const template = readFileSync(new URL('handoff.md', import.meta.url), 'utf8');
-  const keys = ['mrIid', 'mrState', 'mrUrl', 'issueIid', 'issueTitle', 'issueUrl', 'rexSession', 'branch', 'models', 'mergeLine', 'setupLine', 'sessionFile'];
+  const keys = ['issueLine', 'mrLine', 'rexSession', 'branch', 'models', 'setupLine', 'sessionFile'];
   const values = { ...Object.fromEntries(keys.map((key) => [key, key])), setupLine: '' };
 
   const handoff = renderTemplate(template, values);
   assert.doesNotMatch(handoff, /\{\{/);
-  assert.match(handoff, /^⎇ \[!mrIid\]\(mrUrl\)  mrState\n◇ \[#issueIid\]\(issueUrl\)  issueTitle\n▸ Rex rexSession › branch  ·  models\nmergeLine\n\nBrief$/m);
+  assert.match(handoff, /\n▸ Rex rexSession › branch  ·  models\n\n---\n◆ Status · .+\n→ You · .+\nissueLine\nmrLine\n```/);
 });
 
 test('the fork is a session of the worktree and resumes before the request', () => {
@@ -294,6 +296,27 @@ test('the last message of an agent is its last assistant text', () => {
     SessionManager.open(firedFile).appendMessage(assistant('Reading the router.'));
     assert.equal(lastAssistantText(readFileSync(firedFile, 'utf8')), 'Reading the router.');
   });
+});
+
+test('the ping report quotes the status and next step of the footer', () => {
+  const footer = '---\n◆ Status · Ready, all checks pass.\n→ You · review and merge\n◇ [#12](https://g/12)  Fix\n⎇ [!34](https://g/34)  ready · CI green · no auto-merge';
+  const quoted = (lastMessage: string) =>
+    pingReport([{ state: 'done', issue: 12, issueTitle: 'Fix', mr: 34, mrUrl: 'https://g/34', lastMessage }], new Date()).split('\n').slice(3);
+  const ending = ['  > ◆ Ready, all checks pass.  ', '  > → You · review and merge'];
+
+  assert.deepEqual(quoted(`The filter\nkeeps drafts.\n\nWhat it does\n- Keeps them.\n\n${footer}`), ['  > The filter keeps drafts.  ', ...ending]);
+  // The pane of an agent on a host gives the footer alone, on one line.
+  assert.deepEqual(quoted(footer.slice(4).replaceAll('\n', ' ')), ending);
+});
+
+test('the pinned line links the MR first, then the issue', () => {
+  const entry = { worktree: '/w', clone: '/c', issue: 12, branch: '12-fix' };
+  const line = pinnedLine({ ...entry, pinned: { issueTitle: 'Fix the filter', issueUrl: 'https://g/12', mr: 34, mrUrl: 'https://g/34' } });
+
+  assert.equal(line?.replace(/\x1b\]8;;.*?(?:\x1b\\|\x07)/g, ''), '⎇ !34 · ◇ #12 Fix the filter');
+  assert.match(line ?? '', /https:\/\/g\/34.*https:\/\/g\/12/);
+  // Agents fired before the line existed.
+  assert.equal(pinnedLine(entry), undefined);
 });
 
 test('the ping report tells the state, the MR and the last message of each agent', () => {
